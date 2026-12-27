@@ -106,6 +106,7 @@ func TestSpecDeviceFilter(t *testing.T) {
 		name   string
 		policy config.CharacterDevicePolicy
 		rdma   bool
+		amd    config.AMDGPUProxyMode
 		// hooks is true if the spec has a CreateContainer hook.
 		hooks bool
 		// otherHooks is true if the spec has hooks other than
@@ -137,11 +138,17 @@ func TestSpecDeviceFilter(t *testing.T) {
 		{name: "TPUProxyOtherAccelerator", dev: char("/dev/accel/accel0")},
 		{name: "RDMAProxy", rdma: true, dev: char("/dev/infiniband/uverbs0"), want: true},
 		{name: "RDMAProxyDisabled", dev: char("/dev/infiniband/uverbs0")},
+		{name: "AMDGPUKFD", amd: config.AMDGPUProxyCompute, dev: char("/dev/kfd"), want: true},
+		{name: "AMDGPUExperimentalRender", amd: config.AMDGPUProxyComputeGFX1151, listed: []specs.LinuxDevice{char("/dev/kfd")}, dev: char("/dev/dri/renderD128"), want: true},
+		{name: "AMDGPUWithoutKFD", amd: config.AMDGPUProxyCompute, dev: char("/dev/dri/renderD128")},
+		{name: "AMDGPUDisplayDevice", amd: config.AMDGPUProxyCompute, listed: []specs.LinuxDevice{char("/dev/kfd")}, dev: char("/dev/dri/card0")},
+		{name: "AMDGPUNotCharacterDevice", amd: config.AMDGPUProxyCompute, listed: []specs.LinuxDevice{char("/dev/kfd")}, dev: specs.LinuxDevice{Path: "/dev/dri/renderD128", Type: "b"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			conf := testutil.TestConfig(t)
 			conf.CharacterDevicePolicy = tc.policy
 			conf.RDMAProxy = tc.rdma
+			conf.AMDGPUProxy = tc.amd
 			spec := &specs.Spec{Root: &specs.Root{Path: "/"}, Linux: &specs.Linux{Devices: append(slices.Clone(tc.listed), tc.dev)}}
 			if tc.hooks {
 				spec.Hooks = &specs.Hooks{CreateContainer: []specs.Hook{{Path: "/bin/true"}}}

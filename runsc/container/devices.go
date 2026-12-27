@@ -134,9 +134,8 @@ type specDeviceFilter struct {
 	// implements no block devices under any policy.
 	passthrough bool
 
-	// nvproxy, tpuproxy and rdmaproxy are true if the device proxy is
-	// enabled.
-	nvproxy, tpuproxy, rdmaproxy bool
+	// These fields are true when the corresponding device proxy is enabled.
+	amdgpuproxy, nvproxy, tpuproxy, rdmaproxy bool
 
 	// devGofer is true if the container has a dev gofer.
 	// A spec with no root filesystem starts no gofer.
@@ -147,6 +146,7 @@ func newSpecDeviceFilter(conf *config.Config, spec *specs.Spec) specDeviceFilter
 	return specDeviceFilter{
 		hooks:       spec.Hooks != nil && len(spec.Hooks.CreateContainer) > 0,
 		passthrough: conf.CharacterDevicePolicy.AllowsPassthrough(),
+		amdgpuproxy: specutils.AMDGPUProxyEnabled(spec, conf),
 		nvproxy:     specutils.NVProxyEnabled(spec, conf),
 		tpuproxy:    specutils.TPUProxyEnabled(spec, conf),
 		rdmaproxy:   specutils.RDMAEnabled(spec, conf),
@@ -164,7 +164,7 @@ func (f *specDeviceFilter) needsHostAccess(dev *specs.LinuxDevice) bool {
 		return true
 	}
 	// Device proxies use the devices that the gofer mounts for the dev gofer.
-	return f.devGofer && sandboxsetup.ShouldExposeDevice(dev.Path, f.nvproxy, f.tpuproxy, f.rdmaproxy)
+	return f.devGofer && ((f.amdgpuproxy && specutils.IsAMDGPUComputeDevice(dev)) || sandboxsetup.ShouldExposeDevice(dev.Path, f.nvproxy, f.tpuproxy, f.rdmaproxy))
 }
 
 // errNotDevice is wrapped by errors for paths that are not devices.

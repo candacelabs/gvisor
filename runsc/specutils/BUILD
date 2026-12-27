@@ -8,6 +8,7 @@ package(
 go_library(
     name = "specutils",
     srcs = [
+        "amdgpu.go",
         "cri.go",
         "fs.go",
         "gofer_conf.go",
@@ -25,6 +26,7 @@ go_library(
     deps = [
         "//pkg/abi/linux",
         "//pkg/abi/nvgpu",
+        "//pkg/amdgpu",
         "//pkg/cleanup",
         "//pkg/log",
         "//pkg/rdma",

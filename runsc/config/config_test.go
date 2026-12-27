@@ -425,6 +425,11 @@ func TestValidationFail(t *testing.T) {
 		error string
 	}{
 		{
+			name:  "experimental gfx1151 without KVM",
+			flags: map[string]string{"amdgpuproxy": "compute-gfx1151", "platform": "systrap"},
+			error: "--amdgpuproxy=compute-gfx1151 requires --platform=kvm",
+		},
+		{
 			name:  "heap rate without profile",
 			flags: map[string]string{"profile-heap-rate": "1"},
 			error: "profile-heap-rate flag requires enabling profiling",
@@ -791,6 +796,11 @@ func TestOverrideError(t *testing.T) {
 			name:  "debug",
 			value: "invalid",
 			error: "error setting flag debug",
+		},
+		{
+			name:  flagAMDGPUProxy,
+			value: "compute-gfx1151",
+			error: "must be selected by the runtime operator",
 		},
 		{
 			name:  "file-access",

@@ -46,6 +46,7 @@ const (
 	flagOCISeccomp              = "oci-seccomp"
 	flagOverlay2                = "overlay2"
 	flagAllowFlagOverride       = "allow-flag-override"
+	flagAMDGPUProxy             = "amdgpuproxy"
 	flagPauseExternalNetworking = "pause-external-networking"
 	flagAllowConnectedOnSave    = "allow-connected-on-save"
 	flagQDisc                   = "qdisc"
@@ -206,6 +207,7 @@ func RegisterFlags(flagSet *flag.FlagSet) {
 	flagSet.Var(StateEngineGraph.Ptr(), "state-engine", "selects the state serialization engine used when saving checkpoints: graph (default) or wire.")
 
 	// Flags that control sandbox runtime behavior: accelerator related.
+	flagSet.Var(AMDGPUProxyDisabled.Ptr(), flagAMDGPUProxy, "EXPERIMENTAL: AMD GPU support: disabled (default), compute, or compute-gfx1151 (unqualified Strix Halo lab opt-in). Both compute modes require --platform=kvm and expose only the AMD GPU devices in the OCI spec.")
 	flagSet.Bool("nvproxy", false, "LEGACY: enable support for Nvidia GPUs. GPU support gets automatically enabled if Nvidia devices are present in the OCI spec.")
 	flagSet.Bool("nvproxy-docker", false, "LEGACY: Injects nvidia-container-runtime-hook as a prestart hook. Try to use nvidia-container-runtime or `docker run --gpus` instead. Or manually add nvidia-container-runtime-hook as a prestart hook and set up NVIDIA_VISIBLE_DEVICES container environment variable.")
 	flagSet.String("nvproxy-driver-version", "", "NVIDIA driver ABI version to use. If empty, autodetect installed driver version. The special value 'latest' may also be used to use the latest ABI.")
@@ -471,6 +473,9 @@ func (c *Config) Override(flagSet *flag.FlagSet, name string, value string, forc
 }
 
 func (c *Config) isOverrideAllowed(name string, value string) error {
+	if name == flagAMDGPUProxy && value == AMDGPUProxyComputeGFX1151.String() {
+		return fmt.Errorf("experimental gfx1151 mode must be selected by the runtime operator")
+	}
 	if c.AllowFlagOverride {
 		return nil
 	}
