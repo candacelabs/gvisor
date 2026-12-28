@@ -16,6 +16,7 @@
 package semaphore
 
 import (
+	"bytes"
 	"fmt"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
@@ -347,6 +348,26 @@ func (s *Set) Set(ctx context.Context, ds *linux.SemidDS) error {
 
 	s.changeTime = ktime.NowFromContext(ctx)
 	return nil
+}
+
+// WriteProcTable emits the semaphore table for this IPC namespace.
+func (r *Registry) WriteProcTable(ctx context.Context, buf *bytes.Buffer) {
+	buf.WriteString("       key      semid perms      nsems   uid   gid  cuid  cgid      otime      ctime\n")
+	creds := auth.CredentialsFromContext(ctx)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.reg.ForAllObjects(func(object ipc.Mechanism) {
+		s := object.(*Set)
+		ds, err := s.GetStatAny(creds)
+		if err != nil {
+			return
+		}
+		p := ds.SemPerm
+		fmt.Fprintf(buf, "%10d %10d %5o %10d %5d %5d %5d %5d %10d %10d\n",
+			int32(p.Key), s.obj.ID, p.Mode, ds.SemNSems,
+			auth.UID(p.UID).OrOverflow(), auth.GID(p.GID).OrOverflow(), auth.UID(p.CUID).OrOverflow(), auth.GID(p.CGID).OrOverflow(),
+			ds.SemOTime, ds.SemCTime)
+	})
 }
 
 // GetStat extracts semid_ds information from the set.

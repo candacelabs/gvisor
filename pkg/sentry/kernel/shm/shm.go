@@ -34,6 +34,7 @@
 package shm
 
 import (
+	"bytes"
 	goContext "context"
 	"fmt"
 
@@ -262,6 +263,30 @@ func (r *Registry) ShmInfo() *linux.ShmInfo {
 		ShmRss:  r.totalPages, // We could probably get a better estimate from memory accounting.
 		ShmSwp:  0,            // No reclaim at the moment.
 	}
+}
+
+// WriteProcTable emits the shared-memory table for this IPC namespace.
+func (r *Registry) WriteProcTable(ctx context.Context, buf *bytes.Buffer) {
+	buf.WriteString("       key      shmid perms                  size  cpid  lpid nattch   uid   gid  cuid  cgid      atime      dtime      ctime                   rss                  swap\n")
+	creds := auth.CredentialsFromContext(ctx)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.reg.ForAllObjects(func(object ipc.Mechanism) {
+		s := object.(*Shm)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		refs := s.ReadRefs()
+		if refs == 0 {
+			return // Destruction has started but has not acquired the registry lock.
+		}
+		ds := s.statLocked(creds, uint64(refs))
+		p := ds.ShmPerm
+		// As in SHM_INFO, use the allocated size as the RSS estimate.
+		fmt.Fprintf(buf, "%10d %10d %5o %21d %5d %5d %6d %5d %5d %5d %5d %10d %10d %10d %21d %21d\n",
+			int32(p.Key), s.obj.ID, p.Mode, ds.ShmSegsz, ds.ShmCpid, ds.ShmLpid, ds.ShmNattach,
+			auth.UID(p.UID).OrOverflow(), auth.GID(p.GID).OrOverflow(), auth.UID(p.CUID).OrOverflow(), auth.GID(p.CGID).OrOverflow(),
+			ds.ShmAtime, ds.ShmDtime, ds.ShmCtime, s.effectiveSize, 0)
+	})
 }
 
 // remove deletes a segment from this registry, deaccounting the memory used by
@@ -590,25 +615,24 @@ func (s *Shm) IPCStat(ctx context.Context) (*linux.ShmidDS, error) {
 		return nil, linuxerr.EACCES
 	}
 
+	return s.statLocked(creds, uint64(s.ReadRefs())-1), nil
+}
+
+// +checklocks:s.mu
+func (s *Shm) statLocked(creds *auth.Credentials, nattach uint64) *linux.ShmidDS {
 	var mode uint16
 	if s.pendingDestruction {
 		mode |= linux.SHM_DEST
 	}
 
-	// Use the reference count as a rudimentary count of the number of
-	// attaches. We exclude:
-	//
-	// 1. The reference the caller holds.
-	// 2. The self-reference held by s prior to destruction.
-	//
-	// Note that this may still overcount by including transient references
-	// used in concurrent calls.
-	nattach := uint64(s.ReadRefs()) - 1
+	// The caller has already excluded any reference it holds. Drop the
+	// segment's own reference too. Concurrent transient references may
+	// still cause the count to overestimate the number of attachments.
 	if !s.pendingDestruction {
 		nattach--
 	}
 
-	ds := &linux.ShmidDS{
+	return &linux.ShmidDS{
 		ShmPerm: linux.IPCPerm{
 			Key:  uint32(s.obj.Key),
 			UID:  uint32(creds.UserNamespace.MapFromKUID(s.obj.OwnerUID)),
@@ -626,8 +650,6 @@ func (s *Shm) IPCStat(ctx context.Context) (*linux.ShmidDS, error) {
 		ShmLpid:    s.lastAttachDetachPID,
 		ShmNattach: nattach,
 	}
-
-	return ds, nil
 }
 
 // Set modifies attributes for a segment. See shmctl(IPC_SET).

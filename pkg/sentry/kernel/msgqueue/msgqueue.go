@@ -16,6 +16,8 @@
 package msgqueue
 
 import (
+	"bytes"
+	"fmt"
 	"math"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
@@ -517,6 +519,25 @@ func (q *Queue) Set(ctx context.Context, ds *linux.MsqidDS) error {
 	q.maxBytes = ds.MsgQbytes
 	q.changeTime = ktime.NowFromContext(ctx)
 	return nil
+}
+
+// WriteProcTable emits the message-queue table for this IPC namespace.
+func (r *Registry) WriteProcTable(ctx context.Context, buf *bytes.Buffer) {
+	buf.WriteString("       key      msqid perms      cbytes       qnum lspid lrpid   uid   gid  cuid  cgid      stime      rtime      ctime\n")
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.reg.ForAllObjects(func(object ipc.Mechanism) {
+		q := object.(*Queue)
+		ds, err := q.StatAny(ctx)
+		if err != nil {
+			return
+		}
+		p := ds.MsgPerm
+		fmt.Fprintf(buf, "%10d %10d %5o %11d %10d %5d %5d %5d %5d %5d %5d %10d %10d %10d\n",
+			int32(p.Key), q.ID(), p.Mode, ds.MsgCbytes, ds.MsgQnum, ds.MsgLspid, ds.MsgLrpid,
+			auth.UID(p.UID).OrOverflow(), auth.GID(p.GID).OrOverflow(), auth.UID(p.CUID).OrOverflow(), auth.GID(p.CGID).OrOverflow(),
+			ds.MsgStime, ds.MsgRtime, ds.MsgCtime)
+	})
 }
 
 // Stat returns a MsqidDS object filled with information about the queue. See

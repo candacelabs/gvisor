@@ -2267,6 +2267,31 @@ func (l *loadavgData) StateLoad(ctx context.Context, stateSourceObject state.Sou
 	stateSourceObject.Load(0, &l.dynamicBytesFileSetAttr)
 }
 
+func (d *sysvipcData) StateTypeName() string {
+	return "pkg/sentry/fsimpl/proc.sysvipcData"
+}
+
+func (d *sysvipcData) StateFields() []string {
+	return []string{"DynamicBytesFile", "name"}
+}
+
+func (d *sysvipcData) beforeSave() {}
+
+// +checklocksignore
+func (d *sysvipcData) StateSave(s state.Sink) {
+	d.beforeSave()
+	s.Save(0, &d.DynamicBytesFile)
+	s.Save(1, &d.name)
+}
+
+func (d *sysvipcData) afterLoad(context.Context) {}
+
+// +checklocksignore
+func (d *sysvipcData) StateLoad(ctx context.Context, s state.Source) {
+	s.Load(0, &d.DynamicBytesFile)
+	s.Load(1, &d.name)
+}
+
 func (m *meminfoData) StateTypeName() string {
 	return "pkg/sentry/fsimpl/proc.meminfoData"
 }
@@ -2836,6 +2861,7 @@ func init() {
 	state.Register((*cpuStats)(nil))
 	state.Register((*statData)(nil))
 	state.Register((*loadavgData)(nil))
+	state.Register((*sysvipcData)(nil))
 	state.Register((*meminfoData)(nil))
 	state.Register((*uptimeData)(nil))
 	state.Register((*versionData)(nil))
