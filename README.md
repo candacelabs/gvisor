@@ -24,6 +24,25 @@ Docker Engine (on bare metal or in an existing VM)
 
 See the [startup sequence, kernel boundaries and data flow](demo/README.md#interactive-demo-topology).
 
+### Proposed workspace storage
+
+In this design, `/src` is a virtual directory. Files stay in PostgreSQL
+until a program reads them. A build can read source files without a checkout.
+
+| Operation | Storage |
+| --- | --- |
+| Idle workspace | PostgreSQL |
+| `cd /src` | Virtual directory |
+| `ls` | Database metadata |
+| Read source | Requested bytes from PostgreSQL |
+| Build | Temporary compiler outputs as needed |
+| Save | PostgreSQL revision |
+
+The [current demo](demo/README.md#data-flow-and-shutdown) reads `hello.c`
+and `copy.c` directly from PostgreSQL. It uses tmpfs for new files and
+executables. If `work.tar` contains a saved workspace, Bash extracts it
+into `/src` at startup.
+
 ## What is gVisor?
 
 **gVisor** provides a strong layer of isolation between running applications and
