@@ -1,5 +1,18 @@
 # Try the Hive fork
 
+```sh
+curl -fsSL https://raw.githubusercontent.com/candacelabs/gvisor/bdf22d3a2d51ed91df2d423d526973739defad3d/demo/try | bash
+```
+
+Run as an ordinary user on Linux x86-64 with user namespaces, Bash, `jq`
+and a merged `/usr`. The [launcher](try) downloads the release once, checks
+its SHA-256, and opens Bash in the fork. Try `cc hello.c && ./a.out` with
+GCC installed. Exit with Ctrl-D. Run the launcher again to return to your
+edits for this release. Without a terminal it uses GCC to run `hello.c`.
+In scripts, enable `pipefail` to catch a failed launcher download.
+
+## Experiment
+
 This experiment asks **whether it makes sense to run the agent loop in Hive**,
 a PostgreSQL-backed userspace kernel built on gVisor. Can an agent save its
 state while it waits for a model response so a new worker can pick up where
@@ -22,7 +35,7 @@ Saving the agent and simulator state together in PostgreSQL would let us
 branch from the same decision point and compare the outcomes of different
 actions in simulation before trying them on hardware.
 
-## Run the demo
+## Run from a checkout
 
 The demo measures how long it takes to commit selected memory pages and
 read them in a fresh kernel. The notebook estimates how much of the commit
