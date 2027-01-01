@@ -126,6 +126,20 @@ func main() {
 	condition := replace(code(guard.Cond), "t.ThreadGroup().Limits()", "l")
 	condition = replace(condition, "limits.NumberOfFiles", "NumberOfFiles")
 	insert("PollGuard", "if "+condition+" { return true }")
+
+	fdTable := parse("pkg/sentry/kernel/fd_table.go")
+	newFDAt := decl(fdTable, "func (f *FDTable) NewFDAt(ctx context.Context, fd int32, file *vfs.FileDescription, flags FDFlags) (*vfs.FileDescription, error) {").(*ast.FuncDecl)
+	guards, _, found := strings.Cut(code(newFDAt.Body), "\n\tf.mu.Lock()\n\tdf := f.set(fd, file, flags)")
+	if !found {
+		log.Fatal("expected NewFDAt to lock the table and install the entry")
+	}
+	// Supply the two lookup results and keep the errno from each early return.
+	guards = replace(guards, "f.k.MaxFDLimit.Load()", "maxFD")
+	guards = replace(guards, "limits.FromContext(ctx)", "l")
+	guards = strings.ReplaceAll(guards, "limits.", "")
+	guards = strings.ReplaceAll(guards, "return nil, unix.", "return ")
+	insert("NewFDAtGuards", guards)
+
 	if _, err := fmt.Print(proof); err != nil {
 		log.Fatal(err)
 	}

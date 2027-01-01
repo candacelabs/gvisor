@@ -38,6 +38,13 @@ Go 1.23 or later, run `GO111MODULE=off go run verification/extract.go`.
 *   `pollInCopy` runs the same sequence on a `GetCopy` result. The original
     map stays unchanged. Its initial hard limit still bounds every count
     that passes the guard in the copy.
+*   The guards in [`FDTable.NewFDAt`](../pkg/sentry/kernel/fd_table.go)
+    check the destination **descriptor number**. A negative number returns
+    `EBADF`. A nonnegative number at or above the kernel's `MaxFDLimit` or
+    the context's soft `NumberOfFiles` limit returns `EMFILE`. Otherwise
+    execution reaches the table lock. A nil limit set, a missing entry or
+    an infinite soft limit leaves only the kernel bound. The guards preserve
+    the limit map.
 
 ## Boundary
 
@@ -58,6 +65,15 @@ descriptor array allocation and copying, and the rest of the syscall.
 `GetCopy` requires a non-nil receiver and assumes allocation succeeds. Its
 contract covers the limit set copy; it does not verify thread group creation.
 
+For `NewFDAt`, the proof takes the results of `MaxFDLimit.Load()` and
+`limits.FromContext(ctx)` as inputs and assumes these lookups have no side
+effects. It states the Go `int32` upper bound on `fd` explicitly. The
+extractor keeps the code before `f.mu.Lock()` and represents each early
+return by its error code. Zero marks reaching the lock.
+The proof excludes installation, the state of existing handles and the
+translation of `EMFILE` to `EBADF` in
+[`dup3`](../pkg/sentry/syscalls/linux/sys_file.go).
+
 For a negative control, change `>` to `>=` in the `nfds` guard in a scratch
 checkout. Run the same command. Gobra must report a postcondition failure.
 An extraction, parse or tool error does not count.
@@ -66,3 +82,7 @@ For `GetCopy`, change the returned struct's `data: copyData` to `data: l.data`
 in that method. Gobra must reject the independent map postcondition.
 Separately, changing the assignment to `copyData[k] = Limit{Cur: v.Cur, Max: v.Cur}`
 must fail the loop invariant for copied values.
+
+For `NewFDAt`, change `uint64(fd) >= lim.Cur` to `uint64(fd) > lim.Cur`
+in a scratch checkout. Gobra must reject the `newFDAtGuard` postcondition
+for nonnegative descriptors.

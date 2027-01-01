@@ -27,7 +27,9 @@ func (m *Mutex) Unlock() {}
 
 // The error model uses 0 for nil and distinct nonzero values for errors.
 const EPERM = 1
+const EBADF = 9
 const EINVAL = 22
+const EMFILE = 24
 
 // A missing entry, including a lookup in a nil map, has no limit.
 ghost
@@ -102,6 +104,21 @@ decreases
 func (l *LimitSet) pollRejects(nfds uint) (rejected bool) {
 	// INSERT PollGuard
 	return false
+}
+
+// Zero means the NewFDAt guards reached the table lock.
+// State Go's int32 upper bound so every nonnegative fd is below Infinity.
+requires fd <= 2147483647
+requires l != nil ==> acc(&l.data)
+requires l != nil && l.data != nil ==> acc(l.data)
+ensures l != nil ==> acc(&l.data) && l.data === old(l.data)
+ensures l != nil && l.data != nil ==> acc(l.data) && dict(l.data) == old(dict(l.data))
+ensures fd < 0 ==> errno == EBADF
+ensures fd >= 0 ==> errno ==
+	(fd < maxFD && (l == nil || uint64(fd) < old(limitAt(l, NumberOfFiles).Cur)) ? 0 : EMFILE)
+decreases
+func newFDAtGuard(fd, maxFD int32, l *LimitSet) (errno int) // INSERT NewFDAtGuards
+	return 0
 }
 
 // This proof harness includes both successful and rejected updates.
