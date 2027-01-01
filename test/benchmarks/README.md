@@ -34,6 +34,40 @@ well as run the benchmark on native runc.
 Benchmarks are run with root as some benchmarks require root privileges to do
 things like drop caches.
 
+### Bazel and Git on Abseil (x86-64)
+
+`BenchmarkABSLDev` times a clean build of `//absl/base:errno_saver_test`
+and an unchanged rebuild. It renames one test, then times `git status -uno`
+(tracked files only), `git grep` over Abseil C++ sources, the incremental
+rebuild, and `bazel test` with test result caching disabled. It checks
+Bazel's execution log and runs the binary after each build. The edited test
+must pass under its new name.
+
+To compare two registered Docker runtimes with just the Abseil image,
+replace `runsc` with the name of the runtime under test:
+
+```bash
+make load-benchmarks_absl
+dir=$(mktemp -d)
+make copy TARGETS=//test/benchmarks/fs:bazel_test DESTINATION="$dir"
+for runtime in runc runsc; do
+  "$dir/bazel_test" -runtime="$runtime" -test.bench='^BenchmarkABSLDev$' \
+    > "$dir/$runtime.txt" || exit 1
+done
+benchstat "$dir/runc.txt" "$dir/runsc.txt"
+```
+
+For timing comparisons, alternate runtimes across runs or use `-test.count=N`
+to repeat the workflow for one runtime. Each repetition uses a fresh
+container with networking disabled. The clean build starts the Bazel server
+and uses the image's cached downloads. The other commands reuse the server
+and build outputs. Bazel runs up to eight local jobs. The benchmark leaves
+the host page cache alone.
+
+The `.ms` metrics measure wall time inside the container, including Bazel
+execution logging. `ns/op` covers the whole run, including container startup
+and output checks.
+
 ## Writing benchmarks
 
 Benchmarks consist of docker images as Dockerfiles and golang testing.B

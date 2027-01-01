@@ -17,12 +17,46 @@ package bazel_test
 
 import (
 	"context"
+	_ "embed"
 	"os"
 	"testing"
 
+	"gvisor.dev/gvisor/pkg/test/dockerutil"
 	"gvisor.dev/gvisor/test/benchmarks/fs/fsbench"
 	"gvisor.dev/gvisor/test/benchmarks/harness"
+	"gvisor.dev/gvisor/test/benchmarks/tools"
 )
+
+//go:embed absl_dev.py
+var abslDev string
+
+// BenchmarkABSLDev runs one edit, build and test cycle per fresh container.
+// The guest times each command separately from container startup and validation.
+func BenchmarkABSLDev(b *testing.B) {
+	dockerutil.SkipIfPGO(b)
+	ctx := context.Background()
+	machine, err := harness.GetMachine()
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer machine.CleanUp()
+	c := machine.GetContainer(ctx, b)
+	defer c.CleanUp(ctx)
+
+	b.ResetTimer()
+	out, err := c.Run(ctx, dockerutil.RunOpts{
+		Image:       "benchmarks/absl",
+		WorkDir:     "/abseil-cpp",
+		NetworkMode: "none",
+	}, "python3", "-c", abslDev)
+	b.StopTimer()
+	if err != nil {
+		b.Fatalf("Abseil workflow failed: %v\n%s", err, out)
+	}
+	if err := tools.ReportABSLDev(b, out); err != nil {
+		b.Fatalf("Invalid Abseil timings: %v\n%s", err, out)
+	}
+}
 
 // Note: CleanCache versions of this test require running with root permissions.
 func BenchmarkBuildABSL(b *testing.B) {

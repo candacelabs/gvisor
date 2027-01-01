@@ -8,6 +8,7 @@ package(
 benchmark_test(
     name = "bazel_test",
     srcs = ["bazel_test.go"],
+    embedsrcs = ["absl_dev.py"],
     use_for_pgo = False,
     visibility = ["//:sandbox"],
     deps = [

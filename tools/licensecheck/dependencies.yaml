@@ -695,6 +695,18 @@
   commit: a7dc8b61c822
   sha256: 3d7ce17916779890be02ea6b3dd6345c3c30c1df502ad9d8b5b9b310e636afd9
   license: BSD-3-Clause
+- dependency: github.com/onsi/ginkgo/v2
+  version: v2.21.0
+  retrieved: "2027-01-01"
+  commit: ac8918e9fd5e8174adc91e13b9b905b554d14e38
+  sha256: 60300fc060f1fd8677160d7d1243508dbaff6199afe3775817cedeb03ed26511
+  license: MIT
+- dependency: github.com/onsi/gomega
+  version: v1.35.1
+  retrieved: "2027-01-01"
+  commit: 9f5a208e8adf32c11daf594b3c98a513f13388dd
+  sha256: 9115b19403e7861db858ce43f873bb345f57f5f53eb2c32c0cd5e5f91dd6d3cf
+  license: MIT
 - dependency: github.com/opencontainers/go-digest
   version: v1.0.0
   retrieved: "2026-08-27"
@@ -885,6 +897,12 @@
   commit: ""
   sha256: 0417b4203eb1454a0eeda59e79f426c27fcfb9e3c74077060303429cc16db307
   license: MIT
+- dependency: go.uber.org/mock
+  version: v0.6.0
+  retrieved: "2027-01-01"
+  commit: 2d1c58167e30f380cf78e44a43b100a14767e817
+  sha256: 64e9c159c974cd05c09eae2e0fa1558e7f5eef0c85434208526b052785e1b90f
+  license: Apache-2.0
 - dependency: go.uber.org/multierr
   version: v1.8.0
   retrieved: "2026-08-27"
