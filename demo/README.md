@@ -117,8 +117,8 @@ On a clean exit, both nested kernels stop and the launcher removes both
 containers. A named Docker volume retains revisions and metrics across
 devcontainer replacements. On the same Docker host with the same state
 directory, files saved by previews `.1` and `.2` reopen in `/src`.
-Update absolute paths under `/work` in your own scripts and symlinks.
-Relative links and the links to `/hive` keep working.
+Update scripts and symlinks that refer to the old `/work` directory.
+Relative links within the saved tree and links to `/hive` keep working.
 
 Keep `${XDG_STATE_HOME:-$HOME/.local/state}/csf-hive` private;
 it contains the generated credentials. Use trusted test inputs only.
