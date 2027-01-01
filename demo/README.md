@@ -1,5 +1,15 @@
 # Try the Hive fork
 
+This experiment asks **whether it makes sense to run the agent loop in Hive**,
+a PostgreSQL-backed userspace kernel built on gVisor. Can an agent save its
+state while it waits for a model response so a new worker can pick up where
+it left off?
+
+The demo measures how long it takes to commit selected memory pages and
+read them in a fresh kernel. The notebook estimates how much of the commit
+time could overlap with the wait. The demo does not run an agent loop or
+call a model.
+
 From the repository root:
 
 ```sh
