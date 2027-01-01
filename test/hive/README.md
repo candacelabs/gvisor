@@ -1,5 +1,47 @@
 # Hive worker tests
 
+## Interactive demo
+
+On Linux amd64 with user namespaces, Bash, jq, a merged `/usr` with GCC and
+static libc, and stock `runsc` on `PATH`, build from the repository root:
+
+```sh
+make build DOCKER_BUILD=false TARGETS='//:release //runsc/boot:boot_test'
+cd test/hive/demo
+./run                         # Bash in this fork; exit with Ctrl-D
+./run stock                   # Bash in the installed stock gVisor
+./run fork hello.c            # compile and run work/hello.c in the fork
+./run stock hello.c           # run the same source in stock
+./run compare                 # two 1 MiB trials, including PostgreSQL
+```
+
+Both shells use rootless systrap with networking disabled. `/usr` is read-only.
+`/work` is a writable bind of `demo/work` on the host. Try `cc hello.c && ./a.out`
+there. Edits survive exit. Shell allocations use the ordinary heap. The launcher
+uses `bazel-bin/release` and the Bazel boot test by default. A packaged demo
+can supply the complete `demo/fork/` release and `demo/boot_test` instead.
+
+`compare` requires PostgreSQL 17 with `pgcrypto` (set `PG_BIN` if needed).
+It starts and removes a private cluster under the user's state directory.
+It compiles `work/copy.c` once in stock gVisor. Stock and fork each time one
+`memcpy` into a prefilled `malloc` buffer. Launch order alternates per pair.
+The same executable then runs inside a new embedded ptrace Sentry per trial
+under stock systrap. It first verifies the previous revision at `0x40000000`,
+touching every 4 KiB page, and times the same copy into this mapping.
+The supervisor pauses the guest, writes **all** pages and commits one new
+revision. The guest times the interval from the copy start to the commit reply.
+The next Sentry checks every byte; the supervisor checks the final revision.
+The first byte goes from `00` to `fe` in the first guest and from `fe` to `02`
+in the next. The standalone runs do no SQL. Nesting and clock costs differ.
+
+For the full sweep run `HIVE_PAGES="16 64 128 256" ./run compare 24`. Results
+go to `demo/results/`. `plain.csv` and `samples.csv` contain nanoseconds;
+`clock_ns` and `repeat_ns` time an empty clock interval and another copy
+after checking the output. `queries.csv` records PostgreSQL Execute times in
+microseconds. Trial zero contains the seed and final readback queries.
+
+## Integration tests
+
 Use an isolated PostgreSQL database. The tests modify tree indexes and corrupt
 objects on purpose. Never point them at a live Hive.
 

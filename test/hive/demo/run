@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd -P "$(dirname "$0")"
+unset GVISOR_SIDECAR_BINARIES_DIR
+fork="$PWD/fork"
+if [[ ! -x $fork/runsc ]]; then fork="$PWD/../../../bazel-bin/release"; fi
+case ${1:-fork} in
+    fork) runtime="$fork/runsc"; label=hive-fork ;;
+    stock) runtime=$(command -v runsc); label=stock ;;
+    compare) shift; export fork; exec bash compare "$@" ;;
+    *) echo 'Usage: ./run [fork|stock] [file.c|command] [args...]  or  ./run compare' >&2; exit 2 ;;
+esac
+if [[ ! -x $runtime ]]; then
+    echo "Build the fork first: make build DOCKER_BUILD=false TARGETS='//:release //runsc/boot:boot_test'" >&2
+    exit 1
+fi
+if (( $# )); then shift; fi
+if (( $# == 0 )); then
+    set -- /bin/bash --noprofile --norc
+elif [[ $1 == *.c ]]; then
+    set -- /bin/bash -ec 'gcc -O2 -Wall "$1" -o /run/program; shift; exec /run/program "$@"' bash "${1#work/}" "${@:2}"
+else
+    set -- /bin/bash -c 'exec "$@"' bash "$@"
+fi
+state=${XDG_STATE_HOME:-$HOME/.local/state}
+mkdir -p "$state"
+dir=$(mktemp -d "$state/csf-dev.XXXXXXXX")
+trap 'rm -rf "$dir"' EXIT
+mkdir -p "$dir"/rootfs/{dev,sys,proc,usr,work,run,tmp,etc/alternatives}
+for d in bin lib lib64; do ln -s "usr/$d" "$dir/rootfs/$d"; done
+ln -s /usr/bin/gcc "$dir/rootfs/etc/alternatives/cc"
+ln -s /usr/bin/vim.basic "$dir/rootfs/etc/alternatives/vi"
+echo 'root:x:0:0:root:/run:/bin/bash' > "$dir/rootfs/etc/passwd"
+echo 'root:x:0:' > "$dir/rootfs/etc/group"
+tty=false
+if [[ -t 0 && -t 1 ]]; then tty=true; fi
+jq -n --arg base "$PWD" --arg label "$label" --arg term "${TERM:-xterm}" --argjson tty "$tty" '
+    {ociVersion:"1.2.0", hostname:$label, root:{path:"rootfs",readonly:true},
+     process:{terminal:$tty, user:{uid:0,gid:0}, cwd:"/work", args:$ARGS.positional,
+              env:["HOME=/run","PATH=/usr/bin:/bin","TMPDIR=/run","LANG=C.UTF-8",
+                   ("TERM="+$term),("PS1=["+$label+"] \\w \\$ ")]},
+     mounts:[{destination:"/proc",type:"proc"}, {destination:"/sys",type:"sysfs"},
+             {destination:"/dev",type:"tmpfs"}, {destination:"/run",type:"tmpfs"},
+             {destination:"/tmp",type:"tmpfs"},
+             {destination:"/usr",type:"bind",source:"/usr",options:["rbind","ro","nosuid","nodev"]},
+             {destination:"/work",type:"bind",source:($base+"/work"),options:["rbind","rw","nosuid","nodev"]}]}
+' --args -- "$@" > "$dir/config.json"
+"$runtime" --root="$dir/state" --rootless --platform=systrap --network=none \
+    --gofer-network-namespace=new --directfs=false --ignore-cgroups --gvisor-marker-file \
+    run --bundle="$dir" "$label"
