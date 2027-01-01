@@ -238,6 +238,7 @@ go_path(
 
         # Packages that are not dependencies of the above.
         "//runsc/client",
+        "//pkg/hive",
         "//pkg/sentry/kernel/memevent",
         "//pkg/sentry/socket/plugin/stack",
         "//pkg/tcpip/adapters/gonet",
@@ -270,6 +271,7 @@ filegroup(
         "LICENSE",
         "go.sum",
         "//runsc:go_export_sources",
+        "//runsc/boot:embedded.go",
         "//runsc/checkpointgofer:go_export_sources",
         "//runsc/cmd/hiveshell:go_export_sources",
         "//runsc/cmd/metricserver:go_export_sources",

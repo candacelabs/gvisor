@@ -111,6 +111,8 @@ r="$out/runsc"
 
 ## Experimental Hive fork only
 
+- [ ] Keep the fork's `pgx` dependency confined to Hive, its debug sidecar
+  and tests. Run the normal `runsc` and OCI Sentry dependency checks.
 - [ ] Run [worker tests](../test/hive/README.md) on Linux amd64, 4 KiB pages,
   disposable PostgreSQL 17. Check SQL and nested loader specs ran. Keep the trusted
   inner ptrace test (seccomp disabled) under stock systrap and credentials outside
@@ -121,7 +123,8 @@ r="$out/runsc"
 - [ ] For a [demo bundle](../demo/README.md#setup), compare its entire `demo/fork`
   and `demo/boot_test` with the matching builds. Run `./demo/run fork hello.c`
   and `./demo/run compare`; expect `hive-fork` and “Every byte verified”.
-- [ ] Run the [curl command](../demo/README.md) twice in a terminal. Check
+- [ ] Run the [release's curl command](https://github.com/candacelabs/gvisor/releases/tag/hive-20270101.1)
+  twice in a terminal. Check
   `dis` uses Docker's stock `runsc` and the fork has a different boot ID.
   Compile and run `hello.c`. Check `/work/a.out` and the SQL counters in
   Grafana. Interrupt `sleep` and check `$?` is 130. Edit a file in `/work`

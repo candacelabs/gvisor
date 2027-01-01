@@ -175,6 +175,8 @@ go_library(
     ],
 )
 
+exports_files(["embedded.go"], visibility = ["//:__pkg__"])
+
 # Only trusted embedded kernels run their own gofers. Keep gofer code out
 # of the regular OCI Sentry.
 go_library(
@@ -184,8 +186,8 @@ go_library(
     stateify = False,
     visibility = ["//runsc/cmd/hiveshell:__pkg__"],
     deps = [
+        "//pkg/abi/linux",
         "//pkg/cleanup",
-        "//pkg/control/server",
         "//pkg/lisafs",
         "//pkg/log",
         "//pkg/unet",

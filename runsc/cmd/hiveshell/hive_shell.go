@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/subcommands"
@@ -82,6 +83,7 @@ func (h *HiveShell) Execute(ctx context.Context, f *flag.FlagSet, args ...any) s
 type shellEvent struct {
 	at     time.Time
 	pid    int32
+	parent int32
 	binary string
 	exit   linux.WaitStatus
 	line   string
@@ -89,17 +91,27 @@ type shellEvent struct {
 
 type shellSink struct {
 	seccheck.SinkDefaults
-	events chan shellEvent
-	done   <-chan struct{}
+	events  chan shellEvent
+	dropped atomic.Uint64
 }
 
 func (*shellSink) Name() string { return "hive-shell" }
 
 func (s *shellSink) record(e shellEvent) {
+	// ExitNotifyParent holds the task-set lock. Never wait for SQL here.
 	select {
 	case s.events <- e:
-	case <-s.done:
+	default:
+		s.dropped.Add(1)
 	}
+}
+
+// Clone preserves the command number for descendants of background jobs.
+func (s *shellSink) Clone(_ gcontext.Context, _ seccheck.FieldSet, info *pb.CloneInfo) error {
+	if info.CreatedThreadGroupId != info.ContextData.ThreadGroupId {
+		s.record(shellEvent{pid: info.CreatedThreadGroupId, parent: info.ContextData.ThreadGroupId})
+	}
+	return nil
 }
 
 // Record executable paths without arguments or environment.
@@ -212,34 +224,51 @@ func runHiveShell(ctx context.Context, conf *config.Config) (linux.WaitStatus, e
 		}
 		pass = append(pass, sentryapi.FDMapping{Guest: 8 + i, Host: fd})
 	}
-	tracing, stop := context.WithCancel(lifetime)
-	sink := &shellSink{events: make(chan shellEvent, 128), done: tracing.Done()}
+	sink := &shellSink{events: make(chan shellEvent, 128)}
 	fields := seccheck.FieldSet{Context: seccheck.MakeFieldMask(seccheck.FieldCtxtThreadGroupID)}
 	seccheck.Global.AppendSink(sink, []seccheck.PointReq{
+		{Pt: seccheck.PointClone, Fields: fields},
 		{Pt: seccheck.PointExecve, Fields: fields},
 		{Pt: seccheck.PointExitNotifyParent, Fields: fields},
 	})
 	l, bootID, cleanup, err := boot.StartHiveShell(conf, spec, w, pass)
 	if err != nil {
-		stop()
 		return 0, err
 	}
 	in.Close()
 	out.Close()
-	defer cleanup()
-	defer stop() // Unblock event producers before destroying the kernel.
+	defer func() {
+		cancel() // Interrupt worker I/O before waiting for tasks to exit.
+		cleanup()
+	}()
 	fmt.Printf("  Hive kernel   %s\n", bootID)
 
 	go func() {
+		// Keep shell requests reliable even when the trace queue is full.
 		scan := bufio.NewScanner(recv)
-		for scan.Scan() {
-			sink.record(shellEvent{line: scan.Text()})
+		for {
+			ok := scan.Scan()
+			select {
+			case sink.events <- shellEvent{line: scan.Text()}:
+			case <-lifetime.Done():
+				return
+			}
+			if !ok {
+				return
+			}
 		}
-		sink.record(shellEvent{}) // EOF before save.
 	}()
 	var command int64
-	var active bool
+	byPID := make(map[int32]int64)
 	running := make(map[int32]bool)
+	defer func() {
+		if len(running) > 0 {
+			// Exit notifications can be lost on shutdown or queue overflow.
+			if _, err := metrics.Exec(lifetime, "UPDATE metrics.exec SET result='Session ended; exit unobserved' WHERE boot=$1 AND finished IS NULL", bootID); err != nil {
+				fmt.Fprintf(os.Stderr, "Finishing Hive trace: %v\n", err)
+			}
+		}
+	}()
 	type counters struct {
 		reads, writes, misses, hits, dirtied int64
 		ms                                   float64
@@ -257,23 +286,33 @@ func runHiveShell(ctx context.Context, conf *config.Config) (linux.WaitStatus, e
 			return 0, lifetime.Err()
 		case e = <-sink.events:
 		}
-		switch {
-		case e.binary != "":
-			if active {
-				if _, err := metrics.Exec(lifetime, "INSERT INTO metrics.exec (time,boot,command,pid,executable) VALUES ($1,$2,$3,$4,$5)", e.at, bootID, command, e.pid, e.binary); err != nil {
+		if e.parent != 0 {
+			byPID[e.pid] = byPID[e.parent]
+			continue
+		}
+		if e.pid != 0 {
+			if running[e.pid] {
+				result := e.exit.String()
+				if e.binary != "" {
+					result = "Replaced by exec"
+				}
+				if _, err := metrics.Exec(lifetime, "UPDATE metrics.exec SET finished=$1, result=$2 WHERE boot=$3 AND pid=$4 AND finished IS NULL", e.at, result, bootID, e.pid); err != nil {
+					return 0, err
+				}
+				delete(running, e.pid)
+			}
+			if e.binary == "" {
+				delete(byPID, e.pid)
+			} else if n := byPID[e.pid]; n != 0 {
+				if _, err := metrics.Exec(lifetime, "INSERT INTO metrics.exec (time,boot,command,pid,executable) VALUES ($1,$2,$3,$4,$5)", e.at, bootID, n, e.pid, e.binary); err != nil {
 					return 0, err
 				}
 				running[e.pid] = true
 			}
 			continue
-		case e.pid != 0:
-			if running[e.pid] {
-				if _, err := metrics.Exec(lifetime, "UPDATE metrics.exec SET finished=$1, result=$2 WHERE boot=$3 AND pid=$4 AND finished IS NULL", e.at, e.exit.String(), bootID, e.pid); err != nil {
-					return 0, err
-				}
-				delete(running, e.pid)
-			}
-			continue
+		}
+		if lost := sink.dropped.Swap(0); lost != 0 {
+			fmt.Fprintf(os.Stderr, "Incomplete process trace: %d events dropped\n", lost)
 		}
 		var reply string
 		switch e.line {
@@ -283,19 +322,11 @@ func runHiveShell(ctx context.Context, conf *config.Config) (linux.WaitStatus, e
 			if err != nil {
 				return 0, err
 			}
-			active = true
+			byPID[1] = command // The interactive Bash process.
 		case "save":
-			stop() // No task may block on the event queue while CommitHive pauses the kernel.
 			revision, err := l.CommitHive(lifetime, ref, parent)
 			if err != nil {
 				return 0, err
-			}
-			got, err := q.Head(lifetime, head)
-			if err != nil {
-				return 0, err
-			}
-			if got != revision {
-				return 0, fmt.Errorf("expected Hive head %q, got %q", revision, got)
 			}
 			if _, err := fmt.Fprintln(send, revision); err != nil {
 				return 0, err
@@ -321,7 +352,7 @@ func runHiveShell(ctx context.Context, conf *config.Config) (linux.WaitStatus, e
 				return 0, err
 			}
 			reply = fmt.Sprintf("#%d  csf · %d reads  %d writes  %.3f ms SQL", command, reads, writes, ms)
-			active = false
+			delete(byPID, 1)
 		}
 		if _, err := fmt.Fprintln(send, reply); err != nil {
 			return 0, err

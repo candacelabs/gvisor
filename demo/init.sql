@@ -7,7 +7,7 @@ CREATE ROLE csf_metrics_reader LOGIN PASSWORD :'reader';
 ALTER ROLE csf_metrics_reader SET default_transaction_read_only = on;
 CREATE DATABASE csf OWNER csf;
 CREATE DATABASE csf_metrics;
-REVOKE ALL ON DATABASE postgres, csf, csf_metrics FROM PUBLIC;
+REVOKE ALL ON DATABASE postgres, template1, csf, csf_metrics FROM PUBLIC;
 GRANT CONNECT ON DATABASE csf TO csf;
 GRANT CONNECT ON DATABASE csf_metrics TO csf_metrics_writer, csf_metrics_reader;
 
@@ -35,9 +35,8 @@ FROM (SELECT *, split_part(query, ' ', 3) AS op FROM pg_stat_statements
 
 \connect csf_metrics
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
-CREATE SCHEMA metrics AUTHORIZATION csf_metrics_writer;
-GRANT USAGE ON SCHEMA metrics TO csf_metrics_reader;
-SET ROLE csf_metrics_writer;
+CREATE SCHEMA metrics;
+GRANT USAGE ON SCHEMA metrics TO csf_metrics_reader, csf_metrics_writer;
 CREATE TABLE metrics.shell (
     time timestamptz NOT NULL DEFAULT clock_timestamp(),
     boot uuid NOT NULL, command bigint NOT NULL, status integer NOT NULL,
@@ -50,4 +49,8 @@ CREATE TABLE metrics.exec (
     finished timestamptz, result text
 );
 CREATE INDEX ON metrics.exec (boot, pid) WHERE finished IS NULL;
+CREATE INDEX ON metrics.exec (time);
+CREATE INDEX ON metrics.shell (time);
+GRANT INSERT ON metrics.shell, metrics.exec TO csf_metrics_writer;
+GRANT SELECT (boot, pid, finished), UPDATE (finished, result) ON metrics.exec TO csf_metrics_writer;
 GRANT SELECT ON metrics.shell, metrics.exec TO csf_metrics_reader;

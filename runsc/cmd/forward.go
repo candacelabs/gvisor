@@ -54,10 +54,10 @@ func (h *HiveShell) Execute(_ context.Context, f *flag.FlagSet, args ...any) sub
 	// Detach at exec, before the Sentry starts its own ptrace children.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	// The terminal sends SIGINT to both processes. Only the Sentry
-	// forwards it to the guest's foreground process group.
+	// Both processes receive terminal signals. Only the Sentry forwards
+	// them to the guest's foreground process group.
 	interrupt := make(chan os.Signal, 1)
-	signal.Notify(interrupt, os.Interrupt)
+	signal.Notify(interrupt, os.Interrupt, unix.SIGQUIT, unix.SIGTSTP)
 	defer signal.Stop(interrupt)
 	pid, err := gvisorbinaries.HiveShell.ForkExec(gvisorbinaries.Options{
 		Argv: os.Args, Envv: os.Environ(), Files: []uintptr{0, 1, 2},

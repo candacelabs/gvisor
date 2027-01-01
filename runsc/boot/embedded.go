@@ -16,13 +16,12 @@ package boot
 
 import (
 	"fmt"
-	"math/rand"
 	"os"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/cleanup"
-	"gvisor.dev/gvisor/pkg/control/server"
 	"gvisor.dev/gvisor/pkg/lisafs"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/unet"
@@ -59,7 +58,12 @@ func StartHiveShell(conf *config.Config, spec *specs.Spec, worker HiveWorker, pa
 		cleanup()
 		return nil, "", nil, err
 	}
-	return l, l.k.BootID(), cleanup, nil
+	return l, l.k.BootID(), func() {
+		// An error in the supervisor can leave the shell waiting for a reply.
+		l.k.Kill(linux.WaitStatusTerminationSignal(linux.SIGKILL))
+		l.k.WaitExited()
+		cleanup()
+	}, nil
 }
 
 // startGofer serves root in this process. It returns the sandbox end of
@@ -104,7 +108,8 @@ func startGofer(root string, conf *config.Config) (int, func(), error) {
 // newEmbeddedLoader shares a process with its gofers and requires an
 // enclosing sandbox for isolation. It does not start a control server.
 func newEmbeddedLoader(id string, conf *config.Config, spec *specs.Spec, procSelfFD int, setArgs func(*Args)) (*Loader, func(), error) {
-	fd, err := server.CreateSocket(fmt.Sprintf("\x00embedded.%010d", rand.Int()))
+	// The controller requires a socket, but this loader never serves RPCs.
+	fd, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
 	if err != nil {
 		return nil, nil, fmt.Errorf("creating control socket: %w", err)
 	}

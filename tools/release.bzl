@@ -19,8 +19,7 @@ RUNSC = {
     "race-coverage": "//runsc:runsc_race_coverage",
 }
 
-# SENTRY_SIDECARS maps the filename of each sidecar binary that runs the Sentry
-# (the gVisor kernel) to the set of binary targets for each flavor.
+# SENTRY_SIDECARS maps each OCI Sentry filename to its per-flavor targets.
 SENTRY_SIDECARS = {
     "gvisor_sentry": {
         "default": "//runsc/cmd/sentry:gvisor_sentry",
