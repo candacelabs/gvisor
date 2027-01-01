@@ -13,6 +13,7 @@ cd test/hive/demo
 ./run fork hello.c            # compile and run work/hello.c in the fork
 ./run stock hello.c           # run the same source in stock
 ./run compare                 # two 1 MiB trials, including PostgreSQL
+./run stack 40                # disconnect during add_two(40), resume and return 42
 ```
 
 Both shells use rootless systrap with networking disabled. `/usr` is read-only.
@@ -39,6 +40,17 @@ go to `demo/results/`. `plain.csv` and `samples.csv` contain nanoseconds;
 `clock_ns` and `repeat_ns` time an empty clock interval and another copy
 after checking the output. `queries.csv` records PostgreSQL Execute times in
 microseconds. Trial zero contains the seed and final readback queries.
+
+### A stack in SQL
+
+`./run stack` runs a separate six-instruction program in a disposable
+PostgreSQL 17 database. `stack.sql` stores instructions, program counter,
+values and return addresses in tables. The first client commits inside
+`add_two` and exits. A fresh client resumes with only the machine ID. It
+executes `ADD`, rolls back, then executes `ADD`, `RET` and `HALT`. The command
+checks the backend change, restored stacks and result. Change the argument
+with `./run stack 99`. This models a database-resident program. A native C
+stack, gVisor threads and CPU registers are outside this experiment.
 
 ## Integration tests
 
