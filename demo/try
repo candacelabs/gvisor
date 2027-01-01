@@ -50,4 +50,5 @@ if (( $# == 0 )); then
     fi
     set -- fork hello.c
 fi
-exec ./run "$@" </dev/null
+if [[ -t 0 ]]; then exec </dev/null; fi
+exec ./run "$@"
