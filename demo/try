@@ -20,8 +20,8 @@ if [[ $(uname -sm) != 'Linux x86_64' || $EUID == 0 ]]; then
 fi
 command -v jq >/dev/null || { echo 'The demo requires jq.' >&2; exit 1; }
 
-tag=hive-20270101.1
-sha=827b097c6a6957d048e7358f43281dc5a55f5c5fb90f7f13fa85d6e2d3cf52ea
+tag=hive-20270101.2
+sha=78ca030d2bc1ac3b44f3ee5e5f67cd2f2846cbdf08fb24af4fae1cd7c7ec3e26
 base=${XDG_DATA_HOME:-$HOME/.local/share}/csf-hive
 if [[ ! -d $base/$tag ]]; then
     (
