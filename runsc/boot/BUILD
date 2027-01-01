@@ -183,6 +183,7 @@ go_test(
         "fdparking_test.go",
         "fscheckpoint_test.go",
         "hive_measure_test.go",
+        "hive_shell_test.go",
         "hive_test.go",
         "lifecyclecpus_test.go",
         "loader_test.go",

@@ -1,0 +1,45 @@
+# The C sources live on the native CSF mount. GCC needs an executable
+# filesystem with mmap and a writable directory for its output.
+if [[ -s /hive/work.tar ]]; then
+    tar -xf /hive/work.tar || exit 1
+else
+    ln -s /hive/hello.c /hive/copy.c . || exit 1
+fi
+
+_bold= _mint= _dim= _red= _reset=
+if [[ $TERM != dumb ]]; then
+    _bold=$'\e[1m' _mint=$'\e[1;36m' _dim=$'\e[2m' _red=$'\e[1;31m' _reset=$'\e[0m'
+fi
+printf '\n  %s◆  Candace Labs%s  /  %sCSF Hive Kernel%s\n\n' "$_mint" "$_reset" "$_bold" "$_reset"
+printf '  Welcome to your private gVisor shell. Try:\n\n'
+printf '    %scat hello.c%s              Read the source from PostgreSQL\n' "$_bold" "$_reset"
+printf '    %scc hello.c && ./a.out%s    Compile and run it here\n\n' "$_bold" "$_reset"
+printf '  %sDEBUG%s   Wall time · exit status · PostgreSQL / csf\n' "$_mint" "$_reset"
+printf '  %sTRACE%s   Grafana / csf_metrics · commands and executable paths\n  %s\n\n' "$_mint" "$_reset" "$HIVE_DASHBOARD"
+printf '  %sCtrl-D saves /work to Hive and exits. No network access.%s\n\n' "$_dim" "$_reset"
+PS1='\['"$_mint"'\]hive\['"$_reset"'\] \w \['"$_mint"'\]›\['"$_reset"'\] '
+
+# PS0 runs once per complete input, even for a pipeline. Start the guest
+# timer after the supervisor has sampled PostgreSQL, just before execution.
+_hive_empty=
+PS0='$(printf "start\n" >&9; read -r <&8)${_hive_empty:$((_hive_start=10#${EPOCHREALTIME/./})):0}'
+_hive_result() {
+    local code=$? end=${EPOCHREALTIME/./} color=$_mint stats
+    [[ -n ${_hive_start-} ]] || return 0
+    local us=$((10#$end-_hive_start))
+    unset _hive_start
+    (( code == 0 )) || color=$_red
+    printf '%d %d\n' "$code" "$us" >&9
+    IFS= read -r stats <&8 || stats='PostgreSQL stats unavailable'
+    printf '%s  exit %d%s  %d.%03d ms  %s%s\n  %s%s\n' "$color" "$code" "$_reset" "$((us/1000))" "$((us%1000))" "$_dim" "$stats" "$HIVE_DASHBOARD" "$_reset" >&2
+}
+PROMPT_COMMAND=_hive_result
+_hive_save() {
+    _hive_result
+    if /usr/bin/tar -cf /hive/work.tar -C /work . && printf 'save\n' >&9 && read -r revision <&8; then
+        printf '  Saved /work to csf · revision %s\n' "$revision"
+    else
+        printf '  Could not save /work (16 MiB archive limit).\n' >&2
+    fi
+}
+trap _hive_save EXIT

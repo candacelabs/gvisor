@@ -1,0 +1,74 @@
+# PostgreSQL and Grafana share a private loopback interface. Only Grafana
+# publishes a host port. The outer gVisor sandbox connects over a Unix socket.
+services:
+  postgres:
+    image: timescale/timescaledb-ha@sha256:f69fb2809deec71990bef7b3c462de13e712c2436ad3f0730637cb7790830964 # pg17.11-ts2.31.0-oss
+    environment:
+      POSTGRES_PASSWORD_FILE: /keys/admin
+      POSTGRES_INITDB_ARGS: --auth=scram-sha-256 --no-locale --encoding=UTF8
+    command:
+      - postgres
+      - -c
+      - listen_addresses=127.0.0.1
+      - -c
+      - unix_socket_directories=/var/run/postgresql,/socket
+      - -c
+      - shared_preload_libraries=timescaledb,pg_stat_statements
+      - -c
+      - timescaledb.license=apache
+      - -c
+      - timescaledb.telemetry_level=off
+      - -c
+      - timezone=UTC
+      - -c
+      - log_min_error_statement=panic
+    volumes:
+      - data:/home/postgres/pgdata
+      - ${HIVE_STATE}/keys:/keys:ro
+      - ${HIVE_STATE}/socket:/socket
+      - ${HIVE_STATE}/sql:/docker-entrypoint-initdb.d:ro
+    ports: ["127.0.0.1::3000"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 1s
+      retries: 45
+    stop_signal: SIGINT
+  grafana:
+    image: grafana/grafana@sha256:89a5cff883122647a8e6bedd628d747264cc657c0bdedc04e9e281388bff8dcc # 12.4.18
+    network_mode: service:postgres
+    depends_on:
+      postgres: {condition: service_healthy}
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /grafana/password
+      GF_SECURITY_SECRET_KEY__FILE: /grafana/key
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_PLUGINS_PUBLIC_KEY_RETRIEVAL_DISABLED: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /boards/hive.json
+    volumes:
+      - ${HIVE_STATE}/grafana:/grafana:ro
+      - ${HIVE_STATE}/grafana/source.yaml:/etc/grafana/provisioning/datasources/csf.yaml:ro
+      - ${HIVE_STATE}/grafana/hive.json:/boards/hive.json:ro
+    configs:
+      - source: dashboards
+        target: /etc/grafana/provisioning/dashboards/csf.yaml
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 1s
+      retries: 45
+configs:
+  dashboards:
+    content: |
+      apiVersion: 1
+      providers:
+        - name: CSF
+          type: file
+          disableDeletion: true
+          allowUiUpdates: false
+          options: {path: /boards}
+volumes:
+  data:

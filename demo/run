@@ -2,6 +2,7 @@
 set -euo pipefail
 cd -P "$(dirname "$0")"
 unset GVISOR_SIDECAR_BINARIES_DIR
+if [[ -x stock/runsc ]]; then export PATH="$PWD/stock:$PATH"; fi
 fork="$PWD/fork"
 if [[ ! -x $fork/runsc ]]; then fork="$PWD/../bazel-bin/release"; fi
 case ${1:-fork} in
@@ -16,6 +17,9 @@ if [[ ! -x $runtime ]]; then
     exit 1
 fi
 if (( $# )); then shift; fi
+if (( $# == 0 )) && [[ $label == hive-fork && -t 0 && -t 1 ]]; then
+    exec bash shell
+fi
 if (( $# == 0 )); then
     set -- /bin/bash --noprofile --norc
 elif [[ $1 == *.c ]]; then

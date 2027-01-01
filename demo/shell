@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# Copyright 2027 The gVisor Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Run the trusted Hive supervisor inside stock gVisor.
+set -euo pipefail
+umask 077
+boot=../bazel-bin/runsc/boot/boot_test_/boot_test
+if [[ -x boot_test ]]; then boot=boot_test; fi
+[[ -x $boot ]] || { echo 'Build //runsc/boot:boot_test first.' >&2; exit 1; }
+command -v runsc >/dev/null || { echo 'The Hive shell needs stock runsc.' >&2; exit 1; }
+docker compose version >/dev/null || { echo 'The interactive demo needs Docker with Compose.' >&2; exit 1; }
+export HIVE_STATE=${XDG_STATE_HOME:-$HOME/.local/state}/csf-hive
+mkdir -p "$HIVE_STATE"
+chmod 700 "$HIVE_STATE"
+exec 7<"$HIVE_STATE"
+flock -n 7 || { echo 'The Hive shell is already running.' >&2; exit 1; }
+
+# The enclosing 0700 directory is private. Containers run under separate UIDs.
+install -d -m 755 "$HIVE_STATE"/{keys,sql,grafana}
+install -d -m 777 "$HIVE_STATE/socket"
+for key in keys/{admin,csf,reader,writer} grafana/{password,key}; do
+    if [[ ! -s $HIVE_STATE/$key ]]; then
+        openssl rand -hex 16 > "$HIVE_STATE/$key"
+        chmod 444 "$HIVE_STATE/$key"
+    fi
+done
+install -m 644 init.sql "$HIVE_STATE/sql/"
+install -m 644 ../pkg/hive/schema.sql "$HIVE_STATE/sql/schema.inc"
+install -m 644 ../pkg/hive/worker.sql "$HIVE_STATE/sql/worker.inc"
+install -m 644 hive.json "$HIVE_STATE/grafana/"
+cat > "$HIVE_STATE/grafana/source.yaml" <<EOF
+apiVersion: 1
+datasources:
+  - name: CSF host metrics
+    uid: csf-host-metrics
+    type: grafana-postgresql-datasource
+    access: proxy
+    url: 127.0.0.1:5432
+    user: csf_metrics_reader
+    secureJsonData: {password: "$(<"$HIVE_STATE/keys/reader")"}
+    jsonData: {database: csf_metrics, sslmode: disable, postgresVersion: 1700}
+    isDefault: true
+    editable: false
+EOF
+chmod 644 "$HIVE_STATE/grafana/source.yaml"
+
+project=$(sha256sum "$HIVE_STATE/keys/admin")
+compose=(docker compose --progress quiet -f compose.yaml -p "csf-hive-${project:0:12}")
+dir=$(mktemp -d "$HIVE_STATE/session.XXXXXXXX")
+cleanup() {
+    rm -rf "$dir"
+    "${compose[@]}" down --timeout 30
+}
+trap cleanup EXIT
+trap 'exit 1' HUP TERM
+printf 'Candace Labs  /  Starting PostgreSQL 17 and Grafana…\n'
+"${compose[@]}" up --wait --wait-timeout 90 --quiet-pull
+url="http://$("${compose[@]}" port postgres 3000)/d/hive-io"
+printf 'Grafana user: admin   ·   To read the password in a host terminal:\n  cat %q\n' "$HIVE_STATE/grafana/password"
+
+mkdir -p "$dir"/rootfs/{base/{dev,sys,proc,usr,work,hive,run,tmp,etc/alternatives},socket,sys,proc,dev,run,tmp}
+for d in bin lib lib64; do
+    ln -s "usr/$d" "$dir/rootfs/base/$d"
+    ln -s "base/usr/$d" "$dir/rootfs/$d"
+done
+ln -s /usr/bin/gcc "$dir/rootfs/base/etc/alternatives/cc"
+ln -s /usr/bin/vim.basic "$dir/rootfs/base/etc/alternatives/vi"
+echo 'root:x:0:0:root:/run:/bin/bash' > "$dir/rootfs/base/etc/passwd"
+echo 'root:x:0:' > "$dir/rootfs/base/etc/group"
+cp "$boot" "$dir/rootfs/fixture"
+cp bashrc "$dir/rootfs/base/etc/"
+cp work/{hello,copy}.c "$HIVE_STATE"/keys/{csf,writer} "$dir/rootfs/"
+jq -n --arg socket "$HIVE_STATE/socket" --arg url "$url" --arg term "${TERM:-xterm}" '
+  {ociVersion:"1.2.0",root:{path:"rootfs",readonly:true},
+   process:{terminal:true,user:{uid:0,gid:0},cwd:"/",
+     args:["/bin/bash","-c","exec /fixture \"$@\" >&9 2>&1","bash",
+           "-test.run=^TestHive$","-test.v","-ginkgo.focus=interactive Hive shell","-ginkgo.no-color","-test.timeout=0"],
+     env:["HOME=/run","TMPDIR=/run","PATH=/","HIVE_DASHBOARD="+$url,"TERM="+$term]},
+   mounts:[{destination:"/proc",type:"proc"},{destination:"/sys",type:"sysfs"},
+           {destination:"/dev",type:"tmpfs"},{destination:"/run",type:"tmpfs"},
+           {destination:"/sys/fs/cgroup",type:"cgroup"},
+           {destination:"/base/usr",type:"bind",source:"/usr",options:["rbind","ro","nosuid","nodev"]},
+           {destination:"/socket",type:"bind",source:$socket,options:["rbind","ro","nosuid","nodev","noexec"]}]}
+' > "$dir/config.json"
+if ! runsc --root="$dir/state" --rootless --platform=systrap --network=none \
+        --gofer-network-namespace=new --ignore-cgroups --gvisor-marker-file --directfs=false \
+        --in-sandbox-cgroup=v2 --signal-unkillable-policy=linux --systrap-disable-syscall-patching \
+        --host-uds=open run --pass-fd=9:9 --bundle="$dir" shell 9>"$dir/log" ||
+        ! grep -q 'SUCCESS! -- 1 Passed' "$dir/log"; then
+    tail -40 "$dir/log" >&2
+    exit 1
+fi
+status=$(awk '/^hive-exit / {print $2}' "$dir/log")
+exit "${status:-1}"

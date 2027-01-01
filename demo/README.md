@@ -1,5 +1,7 @@
 # Try the Hive fork
 
+The original `hive-20270101.0` preview opens a plain shell:
+
 ```sh
 curl -fsSL https://raw.githubusercontent.com/candacelabs/gvisor/bdf22d3a2d51ed91df2d423d526973739defad3d/demo/try | bash
 ```
@@ -10,6 +12,47 @@ its SHA-256, and opens Bash in the fork. Try `cc hello.c && ./a.out` with
 GCC installed. Exit with Ctrl-D. Run the launcher again to return to your
 edits for this release. Without a terminal it uses GCC to run `hello.c`.
 In scripts, enable `pipefail` to catch a failed launcher download.
+
+## Candace Labs debug shell
+
+Run `./demo/run` in a terminal from the [checkout](#setup) or the new demo
+archive. The first launch pulls PostgreSQL 17 and Grafana with Docker Compose.
+Open the printed `http://127.0.0.1:…/d/hive-io` link on the same machine.
+Sign in as `admin` with the password from the file shown at startup. Read
+that file in a second **host** terminal. The guest has no database credentials.
+
+```sh
+cat hello.c
+cc hello.c && ./a.out
+printf '/* saved by Hive */\n' > note
+```
+
+Bash prints the exit status and wall time of each complete input, including
+pipelines and builtins. The `csf` counters come from PostgreSQL's
+`pg_stat_statements`. Reads include size checks; writes include truncation.
+SQL time measures server execution. The dashboard shows buffer hits, reads
+and dirtied blocks. A buffer miss can be served from the OS cache. Background
+jobs can overlap the measurement.
+
+Match the kernel ID and command number in Grafana to see executable paths,
+PIDs and process results, including compiler subprocesses. The dashboard
+refreshes every five seconds. Bash builtins can run without an `execve`.
+The read-only data source sees only `csf_metrics`. It stores no command
+arguments or environment variables.
+
+`hello.c` and `copy.c` link to the native CSF mount at `/hive`. Overwrite
+these files with `>`; atomic append (`>>`) is unsupported. `/work` uses
+tmpfs for new files and executable mappings, so running `./a.out` can show
+zero SQL calls. Ctrl-D or `exit` saves `/work` as a tar archive (16 MiB
+limit), publishes it with the sources in one Hive revision and prints the
+revision ID. Reopen the shell to read it in a fresh kernel. A forced stop
+can lose unpublished changes.
+
+The containers stop on exit. The Docker volume retains revisions and
+metrics. Keep `${XDG_STATE_HOME:-$HOME/.local/state}/csf-hive` private;
+it contains the generated credentials. Use trusted test inputs only.
+The embedded ptrace Sentry runs with its seccomp filter disabled inside
+stock rootless gVisor. Guest networking is disabled.
 
 ## Experiment
 
@@ -53,10 +96,10 @@ From the repository root:
 ./demo/run stack 40         # disconnect inside add_two(40), resume and return 42
 ```
 
-In either shell try `cc hello.c && ./a.out`. Edit `hello.c` and run the
-command again. `/work` maps to `demo/work` on the host. Edits survive exit.
-Both shells use rootless systrap with networking disabled, a read-only `/usr`
-and an ordinary heap.
+Stock and explicit commands such as `./demo/run fork hello.c` use the host
+`demo/work` directory and rootless systrap. The debug shell seeds its own
+database from the two C files on first use. All modes use a read-only `/usr`
+and an ordinary volatile heap.
 
 ## Benchmark results
 
@@ -87,8 +130,11 @@ timings exclude kernel startup and teardown.
 
 ## Setup
 
-Use Linux amd64 with user namespaces, Bash, jq, a merged `/usr` with GCC and
-static libc, and stock `runsc` on `PATH`. The `compare` and `stack` commands
+Use Linux amd64 with 4 KiB pages, user namespaces, Bash 5, jq and a merged
+`/usr`. The debug shell needs local Docker with Compose v2.23.1 or newer,
+OpenSSL, `flock` and GNU tar. The packaged demo includes stock gVisor.
+From a checkout, put stock `runsc` on `PATH`. Install GCC for the examples
+and static libc for `compare`. The `compare` and `stack` commands
 each start and remove a private PostgreSQL 17 cluster under the user's state
 directory. Install `pgcrypto` and set `PG_BIN` to the PostgreSQL binary
 directory if needed.
