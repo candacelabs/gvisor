@@ -19,17 +19,22 @@ Go 1.23 or later, run `GO111MODULE=off go run verification/extract.go`.
 *   `Get` returns the stored pair or two infinite limits for a missing key,
     including a lookup in a nil map. `GetCapped` returns the smaller of the
     soft limit and the supplied cap. Neither call changes the map.
+*   `GetCopy` leaves the source map unchanged and returns a distinct limit
+    set with its own initialized map. The copy has exactly the original keys
+    and soft and hard limits. A nil source map produces an empty map.
+    [`Task.Clone`](../pkg/sentry/kernel/task_clone.go) uses this copy when
+    creating a new thread group.
 *   The first guard in
     [`CopyInPollFDs`](../pkg/sentry/syscalls/linux/sys_poll.go) rejects a
     count above the soft `NumberOfFiles` limit or above 1,048,576. Equality
     with the smaller bound passes. Rejection returns `EINVAL` before the
     descriptor array allocation.
-*   `pollAfterUpdates` composes these contracts. Start with an existing
-    `NumberOfFiles` entry whose soft limit is at most its hard limit. After
-    any sequence of unprivileged `Set` calls on that entry, every count
-    that passes the guard is at most the **original hard limit**. The
-    harness takes an arbitrary slice of requests, with the Go `int` bound
-    on its length. Each iteration preserves the bound, even on error.
+*   `pollAfterUpdates` composes `Set` with the poll guard. Start with an
+    existing `NumberOfFiles` entry whose soft limit is at most its hard
+    limit. After any sequence of unprivileged `Set` calls on that entry,
+    every count that passes the guard is at most the **original hard limit**.
+    The harness takes an arbitrary slice of requests, with the Go `int`
+    bound on its length. Each iteration preserves the bound, even on error.
 
 ## Boundary
 
@@ -41,12 +46,20 @@ pointer. It trusts the Go parser, the substitutions in
 extractor reads the current Go bodies and constants, checks that
 `Task.ThreadGroup` and `ThreadGroup.Limits` return their fields, renames
 the local `old` (a Gobra keyword) and represents the poll guard's two
-outcomes as a boolean. The verifier checks integer overflow.
+outcomes as a boolean. For `GetCopy` it annotates the extracted range loop
+with the ghost set of visited keys. The verifier checks integer overflow.
 
 The proof starts with the supplied privilege flag and limit state. It excludes
 the choice of credentials, `SetUnchecked` during startup, concurrent writers,
-allocation and copy results, and the rest of the syscall.
+descriptor array allocation and copying, and the rest of the syscall.
+`GetCopy` requires a non-nil receiver and assumes allocation succeeds. Its
+contract covers the limit set copy; it does not verify thread group creation.
 
 For a negative control, change `>` to `>=` in the `nfds` guard in a scratch
 checkout. Run the same command. Gobra must report a postcondition failure.
 An extraction, parse or tool error does not count.
+
+For `GetCopy`, change the returned struct's `data: copyData` to `data: l.data`
+in that method. Gobra must reject the independent map postcondition.
+Separately, changing the assignment to `copyData[k] = Limit{Cur: v.Cur, Max: v.Cur}`
+must fail the loop invariant for copied values.

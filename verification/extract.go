@@ -89,6 +89,14 @@ func main() {
 		header := "func (l *LimitSet) " + signature + " "
 		return decl(limits, header+"{").(*ast.FuncDecl).Body
 	}
+	// Insert loop invariants and a ghost set of visited keys at the range header.
+	const rangeHeader = "for k, v := range l.data"
+	beforeLoop, afterHeader, found := strings.Cut(code(method("GetCopy() *LimitSet")), "\n\t"+rangeHeader+" {")
+	if !found {
+		log.Fatalf("expected GetCopy loop header %q", rangeHeader+" {")
+	}
+	insert("GetCopy", beforeLoop)
+	insert("GetCopyLoop", rangeHeader+" with visited {"+afterHeader)
 	insert("Get", code(method("Get(t LimitType) Limit")))
 	insert("GetCapped", code(method("GetCapped(t LimitType, max uint64) uint64")))
 	body := method("Set(t LimitType, v Limit, privileged bool) (Limit, error)")

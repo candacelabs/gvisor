@@ -36,8 +36,8 @@ trap 'rm -rf -- "$tmp"' EXIT
 if ! jq -e '
     all(.[]; .trusted == false and .abstract == false and
         (.viperMembers | length > 0 and all(.[]; .hasBody and .verified and .success)))
-    and ((["limits.*LimitSet.Get", "limits.*LimitSet.GetCapped", "limits.*LimitSet.Set",
-           "limits.*LimitSet.pollRejects", "limits.*LimitSet.pollAfterUpdates",
+    and ((["limits.*LimitSet.Get", "limits.*LimitSet.GetCapped", "limits.*LimitSet.GetCopy",
+           "limits.*LimitSet.Set", "limits.*LimitSet.pollRejects", "limits.*LimitSet.pollAfterUpdates",
            "limits.limitAt"] - map(.name)) == [])
 ' "$tmp/stats.json" >/dev/null; then
     echo "Gobra did not verify all required bodies." >&2

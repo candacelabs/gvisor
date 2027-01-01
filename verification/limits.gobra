@@ -38,6 +38,24 @@ pure func limitAt(l *LimitSet, t LimitType) Limit {
 	return t elem domain(l.data) ? l.data[t] : Limit{Cur: 0xffffffffffffffff, Max: 0xffffffffffffffff}
 }
 
+requires l != nil && acc(&l.data)
+requires l.data != nil ==> acc(l.data)
+ensures acc(&l.data) && l.data === old(l.data)
+ensures l.data != nil ==> acc(l.data) && dict(l.data) == old(dict(l.data))
+ensures clone != l && acc(&clone.data)
+ensures clone.data != nil && !(clone.data === l.data) && acc(clone.data)
+ensures l.data == nil ==> len(clone.data) == 0
+ensures l.data != nil ==> dict(clone.data) == old(dict(l.data))
+decreases
+func (l *LimitSet) GetCopy() (clone *LimitSet) // INSERT GetCopy
+	// Keep the source field and a share of the map permission outside the loop.
+	invariant old(l.data) != nil ==> acc(old(l.data), 1/2)
+	invariant acc(copyData)
+	invariant domain(copyData) == visited
+	invariant forall t LimitType :: { copyData[t] } t elem visited ==> copyData[t] == old(l.data)[t]
+	decreases len(old(l.data)) - len(visited)
+	// INSERT GetCopyLoop
+
 requires acc(&l.data)
 requires l.data != nil ==> acc(l.data)
 ensures acc(&l.data)
