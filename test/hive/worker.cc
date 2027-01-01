@@ -48,7 +48,9 @@ static bool CheckTransfers(int fd) {
       !TimesChanged(before, after)) {
     return false;
   }
-  return pwrite(fd, "!", 1, kBlock) == 1 && lseek(fd, 0, SEEK_CUR) == kBlock &&
+  before = after;
+  return pwrite(fd, "!", 1, kBlock) == 1 && fstat(fd, &after) == 0 &&
+         TimesChanged(before, after) && lseek(fd, 0, SEEK_CUR) == kBlock &&
          lseek(fd, 0, SEEK_SET) == 0 && read(fd, dst, sizeof(dst)) == kBlock &&
          memcmp(src, dst, kBlock) == 0 && pread(fd, dst, 1, 0) == 1 &&
          dst[0] == 't' && read(fd, dst, 1) == 1 && dst[0] == '!';

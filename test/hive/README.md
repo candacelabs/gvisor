@@ -25,8 +25,8 @@ the worker's root and environment.
 The following commands use local Bazel in the test environment:
 
 ```sh
-psql "$HIVE_SETUP_DSN" -X -v ON_ERROR_STOP=1 -f pkg/hive/schema.sql
-psql "$HIVE_SETUP_DSN" -X -v ON_ERROR_STOP=1 -f pkg/hive/worker.sql
+psql "${HIVE_SETUP_DSN:?set a disposable setup DSN}" -X -v ON_ERROR_STOP=1 -f pkg/hive/schema.sql
+psql "${HIVE_SETUP_DSN:?set a disposable setup DSN}" -X -v ON_ERROR_STOP=1 -f pkg/hive/worker.sql
 (cd pkg/hive && sqlc diff)
 make test DOCKER_BUILD=false TARGETS='//test/hive:hive_test //runsc/boot:boot_test //pkg/sentry/mm/hivemem:hivemem_test' \
   OPTIONS='--test_env=HIVE_TEST_DSN --test_strategy=standalone --nocache_test_results --test_output=all'

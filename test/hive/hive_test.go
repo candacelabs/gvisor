@@ -53,21 +53,28 @@ func connect(ctx context.Context, dsn string) *pgx.Conn {
 	return conn
 }
 
-// cancelOnPublish ends the worker's lifetime when PostgreSQL has executed
-// PublishVersion, while the ref update is still uncommitted.
+// cancelOnPublish cancels the worker after PublishVersion finishes. Track
+// attempts because pgx can reject a canceled query before sending it.
 type cancelOnPublish struct {
-	cancel     context.CancelFunc
-	publishing bool
+	cancel         context.CancelFunc
+	publishStarted bool
+	commitStarted  bool
 }
 
 func (t *cancelOnPublish) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	t.publishing = strings.HasPrefix(data.SQL, "-- name: PublishVersion ")
+	switch {
+	case strings.HasPrefix(data.SQL, "-- name: PublishVersion "):
+		t.publishStarted = true
+	case strings.EqualFold(data.SQL, "commit"):
+		t.commitStarted = true
+	}
 	return ctx
 }
 
 func (t *cancelOnPublish) TraceQueryEnd(_ context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
-	if t.publishing && data.Err == nil {
+	if t.publishStarted && t.cancel != nil && data.Err == nil {
 		t.cancel()
+		t.cancel = nil
 	}
 }
 
@@ -635,29 +642,37 @@ var _ = ginkgo.Describe("Hive snapshots", func() {
 		}
 	}, ginkgo.SpecTimeout(dbTimeout))
 
-	ginkgo.It("rolls back a ref update if the worker is canceled before commit", func(ctx ginkgo.SpecContext) {
+	ginkgo.DescribeTable("stops publication when the worker is canceled", func(ctx ginkgo.SpecContext, afterPublish bool) {
 		lifetime, cancel := context.WithTimeout(ctx, dbTimeout)
 		defer cancel()
 		cfg, err := pgx.ParseConfig(dsn)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		cfg.Tracer = &cancelOnPublish{cancel: cancel}
+		trace := &cancelOnPublish{cancel: cancel}
+		cfg.Tracer = trace
 		writer, err := pgx.ConnectConfig(ctx, cfg)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		defer writer.Close(ctx)
 		w, err := hive.New(writer).NewWorker(lifetime, hive.OpenWorkerParams{Repository: repo})
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		_, err = w.Publish(ctx, mainRef, "", func(_ func(uint64) ([]byte, error), _ func(uint64, []byte) error) error {
+			if !afterPublish {
+				cancel()
+			}
 			return nil
 		})
-		gomega.Expect(err).To(gomega.MatchError(context.Canceled))
-
-		// Wait for PostgreSQL to release the writer's lock before reading
-		// the ref from a second connection.
+		// Wait for the writer's transaction to finish before checking
+		// the outcome or letting cleanup remove the repository.
 		q := hive.New(conn)
 		gomega.Expect(q.LockWorker(ctx, hive.LockWorkerParams{Repository: repo, Worker: w.ID()})).To(gomega.Equal(w.ID()))
+		gomega.Expect(trace.publishStarted).To(gomega.Equal(afterPublish))
+		gomega.Expect(trace.commitStarted).To(gomega.BeFalse())
+		gomega.Expect(err).To(gomega.MatchError(context.Canceled))
 		_, err = q.Head(ctx, hive.HeadParams{Repository: repo, RefName: mainRef})
 		gomega.Expect(err).To(gomega.MatchError(pgx.ErrNoRows))
-	}, ginkgo.SpecTimeout(dbTimeout))
+	},
+		ginkgo.Entry("after capture", false, ginkgo.SpecTimeout(dbTimeout)),
+		ginkgo.Entry("after the ref update", true, ginkgo.SpecTimeout(dbTimeout)),
+	)
 
 	ginkgo.It("repairs missing paths on republication and rejects conflicting paths", func(ctx ginkgo.SpecContext) {
 		q := hive.New(conn)
