@@ -242,6 +242,7 @@ go_test(
         "//runsc/specutils",
         "@com_github_google_go_cmp//cmp:go_default_library",
         "@com_github_google_go_cmp//cmp/cmpopts:go_default_library",
+        "@com_github_jackc_pgx_v5//:go_default_library",
         "@com_github_jackc_pgx_v5//pgxpool:go_default_library",
         "@com_github_onsi_ginkgo_v2//:go_default_library",
         "@com_github_onsi_gomega//:go_default_library",

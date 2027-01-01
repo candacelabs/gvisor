@@ -24,7 +24,8 @@ import (
 	"gvisor.dev/gvisor/pkg/fspath"
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/csf"
-	"gvisor.dev/gvisor/pkg/sentry/kernel"
+	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
+	"gvisor.dev/gvisor/pkg/sentry/mm"
 	"gvisor.dev/gvisor/pkg/sentry/mm/hivemem"
 	"gvisor.dev/gvisor/pkg/sentry/vfs"
 )
@@ -36,8 +37,7 @@ type HiveWorker interface {
 	FileModes() (map[string]string, error)
 	MemoryRange() (start, end uint64, restore bool)
 	ReadMemory(addr uint64) ([]byte, error)
-	WriteMemory(stdcontext.Context, uint64, []byte) error
-	Publish(ctx stdcontext.Context, ref, parent string) (string, error)
+	Publish(ctx stdcontext.Context, ref, parent string, capture func(read func(uint64) ([]byte, error), write func(uint64, []byte) error) error) (string, error)
 }
 
 type hiveState struct {
@@ -53,53 +53,53 @@ func (l *Loader) PrepareHive(worker HiveWorker, workspace string) error {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.state != created || l.noRootContainer.enabled || l.hive != nil {
+	if l.state != created || l.noRootContainer.enabled || l.fsRestore != nil || l.hive != nil {
 		return fmt.Errorf("cannot prepare Hive outside a fresh root container")
 	}
 	l.hive = &hiveState{worker: worker, workspace: workspace}
 	return nil
 }
 
-// install runs after exec loads the init task, before its first instruction.
-func (h *hiveState) install(t *kernel.Task) error {
-	ctx := t.AsyncContext()
-	vfsObj := t.Kernel().VFS()
-	creds := t.Credentials()
-	w := h.worker
-	modes, err := w.FileModes()
-	if err != nil {
-		return err
-	}
-	mnt, err := csf.NewMount(ctx, vfsObj, creds, modes, w)
-	if err != nil {
-		return err
-	}
-	defer mnt.DecRef(ctx)
-	if start, end, restore := w.MemoryRange(); restore && start != end {
-		m := getMM(t)
-		if m == nil {
-			return fmt.Errorf("root init task has no address space")
-		}
-		defer m.DecUsers(ctx)
-		if err := hivemem.Map(ctx, m, hostarch.Addr(start), end-start, func(_ context.Context, addr uint64) ([]byte, error) {
-			return w.ReadMemory(addr)
-		}); err != nil {
-			return err
-		}
-	}
-	root := t.FSContext().RootDirectory()
-	defer root.DecRef(ctx)
-	return vfsObj.ConnectMountAt(ctx, creds, mnt, &vfs.PathOperation{
+func (h *hiveState) mount(ctx context.Context, vfsObj *vfs.VirtualFilesystem, root vfs.VirtualDentry, creds *auth.Credentials) error {
+	target, err := vfsObj.GetDentryAt(ctx, creds, &vfs.PathOperation{
 		Root:         root,
 		Start:        root,
 		Path:         fspath.Parse(h.workspace + "/"),
 		ResolveFlags: linux.RESOLVE_NO_SYMLINKS,
+	}, &vfs.GetDentryOptions{})
+	if err != nil {
+		return err
+	}
+	defer target.DecRef(ctx)
+	modes, err := h.worker.FileModes()
+	if err != nil {
+		return err
+	}
+	mnt, err := csf.NewMount(ctx, vfsObj, creds, modes, h.worker, target.Mount().Options().Flags.NoExec)
+	if err != nil {
+		return err
+	}
+	defer mnt.DecRef(ctx)
+	return vfsObj.ConnectMountAt(ctx, creds, mnt, &vfs.PathOperation{Root: root, Start: target})
+}
+
+func (h *hiveState) initMemory(ctx context.Context, m *mm.MemoryManager) error {
+	start, end, restore := h.worker.MemoryRange()
+	if !restore || start == end {
+		return nil
+	}
+	return hivemem.Map(ctx, m, hostarch.Addr(start), end-start, func(ctx context.Context, addr uint64) ([]byte, error) {
+		if read, ok := ctx.Value(h).(func(uint64) ([]byte, error)); ok {
+			return read(addr)
+		}
+		return h.worker.ReadMemory(addr)
 	})
 }
 
 // CommitHive publishes one revision of the root init task's selected memory
 // and files. The caller must serialize it with Run, Destroy and external
-// changes to the task. All tasks stay paused until PostgreSQL takes the snapshot.
+// changes to the task. Pause waits synchronously for in-flight task I/O,
+// which is bounded by the worker's lifetime. ctx governs capture and commit.
 func (l *Loader) CommitHive(ctx stdcontext.Context, ref, parent string) (string, error) {
 	l.saveMu.Lock()
 	defer l.saveMu.Unlock()
@@ -109,24 +109,31 @@ func (l *Loader) CommitHive(ctx stdcontext.Context, ref, parent string) (string,
 	if h == nil || !running {
 		return "", fmt.Errorf("no running Hive worker")
 	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	l.k.Pause()
 	defer l.k.Unpause()
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	t := l.k.RootPIDNamespace().TaskWithID(1)
 	if t == nil {
 		return "", fmt.Errorf("no root init task")
 	}
-	w := h.worker
-	if start, end, _ := w.MemoryRange(); start != end {
+	return h.worker.Publish(ctx, ref, parent, func(read func(uint64) ([]byte, error), write func(uint64, []byte) error) error {
+		start, end, _ := h.worker.MemoryRange()
+		if start == end {
+			return nil
+		}
 		m := getMM(t)
 		if m == nil {
-			return "", fmt.Errorf("root init task has no address space")
+			return fmt.Errorf("root init task has no address space")
 		}
-		defer m.DecUsers(t.AsyncContext())
-		if err := hivemem.Capture(t.AsyncContext(), m, hostarch.Addr(start), end-start, func(addr uint64, page []byte) error {
-			return w.WriteMemory(ctx, addr, page)
-		}); err != nil {
-			return "", err
-		}
-	}
-	return w.Publish(ctx, ref, parent)
+		taskCtx := t.AsyncContext()
+		defer m.DecUsers(taskCtx)
+		// A cold page must use the capture transaction, not acquire a
+		// second connection while the first is held.
+		return hivemem.Capture(context.WithValue(taskCtx, h, read), m, hostarch.Addr(start), end-start, write)
+	})
 }

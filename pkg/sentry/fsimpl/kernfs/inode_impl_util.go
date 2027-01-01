@@ -793,8 +793,8 @@ type StaticDirectory struct {
 
 var _ Inode = (*StaticDirectory)(nil)
 
-// NewStaticDir creates a new static directory and returns its dentry.
-func NewStaticDir(ctx context.Context, creds *auth.Credentials, devMajor, devMinor uint32, ino uint64, perm linux.FileMode, children map[string]Inode, fdOpts GenericDirectoryFDOptions) Inode {
+// NewStaticDir creates a new static directory.
+func NewStaticDir(ctx context.Context, creds *auth.Credentials, devMajor, devMinor uint32, ino uint64, perm linux.FileMode, children map[string]Inode, fdOpts GenericDirectoryFDOptions) *StaticDirectory {
 	inode := &StaticDirectory{}
 	inode.Init(ctx, creds, devMajor, devMinor, ino, perm, fdOpts)
 	inode.InitRefs()

@@ -14,11 +14,13 @@
 
 #include <fcntl.h>
 #include <sys/mman.h>
+#include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -28,11 +30,31 @@
 int main(int argc, char** argv) {
   constexpr int kPage = 4096;
   auto* mem = reinterpret_cast<char*>(0x40000000);
-  if (argc != 2 || getenv("HIVE_TEST_DSN") != nullptr ||
+  const bool script = argc == 3 && strcmp(argv[0], "/worker") == 0 &&
+                      strcmp(argv[1], "/work/script") == 0 &&
+                      strcmp(argv[2], "a") == 0;
+  const bool binary = argc == 2 && strcmp(argv[1], "a") != 0;
+  if ((!script && !binary) || getenv("HIVE_TEST_DSN") != nullptr ||
       access("/socket", F_OK) == 0 || access("/tmp", X_OK) == 0) {
     return 1;
   }
-  const char branch = argv[1][0];
+  const char branch = argv[argc - 1][0];
+  if (script) {
+    constexpr char expected[] = "#!/worker\nrestored\n";
+    char contents[sizeof(expected)];
+    int fd = open(argv[1], O_RDONLY);
+    if (fd < 0 ||
+        read(fd, contents, sizeof(contents)) != sizeof(expected) - 1 ||
+        memcmp(contents, expected, sizeof(expected) - 1) != 0 ||
+        close(fd) != 0) {
+      return 24;
+    }
+  }
+  char cwd[sizeof("/work")];
+  if (getcwd(cwd, sizeof(cwd)) == nullptr || strcmp(cwd, "/work") != 0 ||
+      open("underlying-marker", O_RDONLY) != -1 || errno != ENOENT) {
+    return 20;
+  }
   FILE* mounts = fopen("/proc/self/mountinfo", "r");
   if (mounts == nullptr) {
     return 14;
@@ -48,19 +70,35 @@ int main(int argc, char** argv) {
     return 15;
   }
   struct statfs fs;
-  if (statfs("/work", &fs) != 0 || fs.f_type != 0x43534631) {
+  if (statfs(".", &fs) != 0 || fs.f_type != 0x43534631) {
     return 18;
+  }
+  if (branch == 's') {
+    // This worker has CAP_SYS_ADMIN. A remount can retain the workspace
+    // restrictions but cannot clear any of them, including inherited noexec.
+    constexpr unsigned long flags =
+        MS_REMOUNT | MS_NOSUID | MS_NODEV | MS_NOEXEC;
+    if (mount(nullptr, "/work", nullptr, flags, nullptr) != 0) {
+      return 25;
+    }
+    constexpr unsigned long restrictions[] = {MS_NOSUID, MS_NODEV, MS_NOEXEC};
+    for (auto flag : restrictions) {
+      if (mount(nullptr, "/work", nullptr, flags & ~flag, nullptr) != -1 ||
+          errno != EPERM) {
+        return 26;
+      }
+    }
   }
   struct stat tool;
   unsigned char bytes[2];
-  int link = open("/work/tool", O_RDONLY);
-  if (link < 0 || lstat("/work/tool", &tool) != 0 || !S_ISLNK(tool.st_mode) ||
+  int link = open("tool", O_RDONLY);
+  if (link < 0 || lstat("tool", &tool) != 0 || !S_ISLNK(tool.st_mode) ||
       fstat(link, &tool) != 0 || !S_ISREG(tool.st_mode) ||
       (tool.st_mode & 0777) != 0700 || read(link, bytes, 2) != 2 ||
       bytes[0] != 0 || bytes[1] != 0xff || close(link) != 0) {
     return 19;
   }
-  int fd = open("/work/data", O_RDWR);
+  int fd = open("data", O_RDWR);
   if (fd != 3) {
     return 10;
   }
@@ -95,9 +133,12 @@ int main(int argc, char** argv) {
   if (pread(fd, file, kPage, 0) != kPage) {
     return 5;
   }
+  // Worker a leaves the second page unfaulted until the supervisor captures it.
+  const auto* second = static_cast<volatile char*>(mem + kPage);
   for (int i = 0; i < kPage; ++i) {
     const char expected = branch == 's' && i == 1 ? '!' : 'p';
-    if (mem[kPage + i] != 'z' || mem[i] != 'p' || file[i] != expected) {
+    if ((branch != 'a' && second[i] != 'z') || mem[i] != 'p' ||
+        file[i] != expected) {
       return 6;
     }
   }
@@ -124,6 +165,16 @@ int main(int argc, char** argv) {
         lseek(fd, 0, SEEK_END) != kPage - 1 || write(fd, &branch, 1) != 1) {
       return 11;
     }
+    if (open("data", O_WRONLY | O_CREAT | O_EXCL, 0600) != -1 ||
+        errno != EEXIST) {
+      return 21;
+    }
+    int truncated = open("data", O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    file[kPage - 1] = branch;
+    if (truncated < 0 || fstat(fd, &st) != 0 || st.st_size != 0 ||
+        write(truncated, file, kPage) != kPage || close(truncated) != 0) {
+      return 22;
+    }
   }
   if (branch == 's' &&
       (rename("/work/data", "/work/real") == 0 ||
@@ -133,6 +184,10 @@ int main(int argc, char** argv) {
   }
   if (write(1, "W", 1) != 1 || read(0, &signal, 1) != 1) {
     return 9;
+  }
+  if (branch == 'l' &&
+      (pread(fd, file, 1, 0) != -1 || errno != EIO || write(1, "E", 1) != 1)) {
+    return 23;
   }
   return close(fd) == 0 ? 0 : 12;
 }

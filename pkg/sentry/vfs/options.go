@@ -121,6 +121,10 @@ type MountOptions struct {
 	// normal user processes.
 	Locked bool
 
+	// LockSecurityFlags prevents remounts from clearing NoDev, NoSUID and
+	// NoExec if they are set when this mount is created.
+	LockSecurityFlags bool
+
 	// Internal marks the mount as holding only sentry-internal files: Landlock
 	// checks allow all access to files reached through it, and Landlock rules
 	// cannot name them. Mounts cloned from an internal mount, such as bind

@@ -18,6 +18,8 @@ package hive
 import (
 	"context"
 	"fmt"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // Worker scopes the generated queries to one Sentry and its pinned revision.
@@ -29,11 +31,11 @@ type Worker struct {
 }
 
 // NewWorker opens a private workspace. Use a pgxpool.Pool for concurrent I/O.
-// ctx governs file I/O and page faults for the worker's lifetime. Cancel it
-// before waiting for a worker blocked on the database to exit.
+// ctx must have a deadline. It bounds file I/O, page faults and publication
+// for the worker's lifetime. Cancel it before waiting for a blocked worker.
 func (q *Queries) NewWorker(ctx context.Context, opts OpenWorkerParams) (*Worker, error) {
-	if ctx.Done() == nil {
-		return nil, fmt.Errorf("worker I/O requires a cancellable context")
+	if _, ok := ctx.Deadline(); !ok {
+		return nil, fmt.Errorf("worker I/O requires a deadline")
 	}
 	id, err := q.OpenWorker(ctx, opts)
 	if err != nil {
@@ -107,12 +109,43 @@ func (w *Worker) WriteMemory(ctx context.Context, addr uint64, page []byte) erro
 	return err
 }
 
-// Publish atomically advances ref from parent to the worker's complete image.
-// An empty parent creates a new ref.
-func (w *Worker) Publish(ctx context.Context, ref, parent string) (string, error) {
-	return w.q.PublishVersion(ctx, PublishVersionParams{
-		Repository: w.opts.Repository, Worker: w.id, RefName: ref, Parent: parent,
+// Publish captures pages and advances ref from parent in one transaction.
+// An empty parent creates a new ref. capture must use read for faults and
+// write for staging, sequentially, only during the call. Both use the same
+// connection, including when the pool has only one.
+func (w *Worker) Publish(ctx context.Context, ref, parent string, capture func(read func(uint64) ([]byte, error), write func(uint64, []byte) error) error) (string, error) {
+	db, ok := w.q.db.(interface {
+		Begin(context.Context) (pgx.Tx, error)
 	})
+	if !ok {
+		return "", fmt.Errorf("publishing a Hive revision requires transactions")
+	}
+	if err := w.ctx.Err(); err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(w.ctx, cancel)()
+
+	var revision string
+	err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		draft := *w
+		draft.q, draft.ctx = w.q.WithTx(tx), ctx
+		if err := capture(draft.ReadMemory, func(addr uint64, page []byte) error {
+			return draft.WriteMemory(ctx, addr, page)
+		}); err != nil {
+			return err
+		}
+		var err error
+		revision, err = draft.q.PublishVersion(ctx, PublishVersionParams{
+			Repository: w.opts.Repository, Worker: w.id, RefName: ref, Parent: parent,
+		})
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	return revision, nil
 }
 
 // Close drops the worker's private rows. Published revisions remain readable.

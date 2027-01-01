@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/hex"
 	"os"
 	"strings"
 	"testing"
@@ -314,8 +315,9 @@ var _ = ginkgo.Describe("Hive snapshots", func() {
 
 	ginkgo.It("publishes Git-ordered nested trees and reopens files with their modes", func(ctx ginkgo.SpecContext) {
 		const (
-			program = "src/bin/build"
-			link    = "src/bin/current"
+			program        = "src/bin/build"
+			programContent = "#!/bin/sh\n"
+			link           = "src/bin/current"
 		)
 		files := []struct {
 			name, kind, content string
@@ -323,7 +325,7 @@ var _ = ginkgo.Describe("Hive snapshots", func() {
 			{"src0", "regular", "after"},
 			{link, "symlink", "build"},
 			{"src.c", "regular", "before"},
-			{program, "executable", "#!/bin/sh\n"},
+			{program, "executable", programContent},
 		}
 		var names []string
 		var kinds []hive.ListFilesRow
@@ -333,10 +335,11 @@ var _ = ginkgo.Describe("Hive snapshots", func() {
 		}
 
 		q := hive.New(conn)
-		worker, err := q.OpenWorker(ctx, hive.OpenWorkerParams{
+		opts := hive.OpenWorkerParams{
 			Repository: repo, FileNames: names, Executables: []string{program}, Symlinks: []string{link},
 			MaxFileSize: pageSize, MemoryStart: pageAddr, MemoryEnd: pageAddr,
-		})
+		}
+		worker, err := q.OpenWorker(ctx, opts)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		for _, file := range files {
 			gomega.Expect(q.WriteFile(ctx, hive.WriteFileParams{
@@ -347,7 +350,46 @@ var _ = ginkgo.Describe("Hive snapshots", func() {
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(q.CloseWorker(ctx, hive.CloseWorkerParams{Repository: repo, Worker: worker})).To(gomega.Succeed())
 
-		child := openWorker(ctx, q, repo, revision, 0, names...)
+		readObject := func(id, kind string) []byte {
+			ginkgo.GinkgoTB().Helper()
+			var content []byte
+			err := conn.QueryRow(ctx, `
+				SELECT content FROM csf_hive_objects
+				WHERE repository = $1 AND hash = $2 AND type = $3`, repo, id, kind).Scan(&content)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred(), "read %s %s", kind, id)
+			return content
+		}
+		treeIDs := func(id string, headers ...string) []string {
+			ginkgo.GinkgoTB().Helper()
+			tree := readObject(id, "tree")
+			var ids []string
+			for _, header := range headers {
+				gomega.Expect(string(tree)).To(gomega.HavePrefix(header), "tree %s", id)
+				entrySize := len(header) + 20 // A raw Git object ID follows the header.
+				gomega.Expect(len(tree)).To(gomega.BeNumerically(">=", entrySize), "entry %q in tree %s", header, id)
+				ids = append(ids, hex.EncodeToString(tree[len(header):entrySize]))
+				tree = tree[entrySize:]
+			}
+			gomega.Expect(tree).To(gomega.BeEmpty(), "unexpected entries in tree %s", id)
+			return ids
+		}
+
+		header, _, found := strings.Cut(string(readObject(revision, "commit")), "\n")
+		gomega.Expect(found).To(gomega.BeTrue(), "commit %s has no complete tree header", revision)
+		gomega.Expect(header).To(gomega.MatchRegexp(`^tree [0-9a-f]{40}$`))
+		rootID := strings.TrimPrefix(header, "tree ")
+		rootEntries := treeIDs(rootID, "40000 files\x00", "40000 memory\x00")
+		gomega.Expect(readObject(rootEntries[1], "tree")).To(gomega.BeEmpty())
+		// Git compares directory names as if they ended in '/'.
+		fileEntries := treeIDs(rootEntries[0], "100644 src.c\x00", "40000 src\x00", "100644 src0\x00")
+		srcEntries := treeIDs(fileEntries[1], "40000 bin\x00")
+		binEntries := treeIDs(srcEntries[0], "100755 build\x00", "120000 current\x00")
+		gomega.Expect(readObject(binEntries[0], "blob")).To(gomega.Equal([]byte(programContent)))
+
+		opts.BaseCommit = revision
+		opts.Executables, opts.Symlinks = nil, nil
+		child, err := q.OpenWorker(ctx, opts)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(q.ListFiles(ctx, hive.ListFilesParams{Repository: repo, Worker: child})).To(gomega.ConsistOf(kinds))
 		_, err = q.WriteFile(ctx, hive.WriteFileParams{Repository: repo, Worker: child, Name: link, Data: []byte("other")})
 		gomega.Expect(err).To(gomega.MatchError(pgx.ErrNoRows))
@@ -360,25 +402,15 @@ var _ = ginkgo.Describe("Hive snapshots", func() {
 			})).To(gomega.Equal([]byte(file.content)), "reopened file %q", file.name)
 		}
 
-		// Git compares tree names as if they ended in '/'.
-		for _, headers := range [][]string{
-			{"100644 src.c\x00", "40000 src\x00", "100644 src0\x00"},
-			{"100755 build\x00", "120000 current\x00"},
-		} {
-			var tree []byte
-			err := conn.QueryRow(ctx, `
-				SELECT content FROM csf_hive_objects
-				WHERE repository = $1 AND type = 'tree' AND position($2::bytea IN content) > 0`,
-				repo, []byte(headers[0])).Scan(&tree)
-			gomega.Expect(err).NotTo(gomega.HaveOccurred(), "tree containing %q", headers[0])
-			for _, header := range headers {
-				gomega.Expect(string(tree)).To(gomega.HavePrefix(header))
-				entrySize := len(header) + 20 // A Git object ID follows the header.
-				gomega.Expect(len(tree)).To(gomega.BeNumerically(">=", entrySize))
-				tree = tree[entrySize:]
-			}
-			gomega.Expect(tree).To(gomega.BeEmpty())
-		}
+		ginkgo.By("rejecting a reopen when the index changes the executable's mode")
+		mutation, err := conn.Exec(ctx, `
+			UPDATE csf_hive_tree_paths SET kind = 'regular'
+			WHERE repository = $1 AND tree = $2 AND parent || '/' || name = 'files/' || $3::text
+			  AND kind = 'executable'`, repo, rootID, program)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(mutation.RowsAffected()).To(gomega.Equal(int64(1)))
+		_, err = q.OpenWorker(ctx, opts)
+		gomega.Expect(err).To(gomega.MatchError(pgx.ErrNoRows))
 	}, ginkgo.SpecTimeout(dbTimeout))
 
 	ginkgo.It("rejects invalid paths and file-directory collisions", func(ctx ginkgo.SpecContext) {
@@ -436,6 +468,121 @@ var _ = ginkgo.Describe("Hive snapshots", func() {
 		gomega.Expect(q.Head(ctx, hive.HeadParams{Repository: repo, RefName: mainRef})).To(gomega.Equal(base))
 		after, _ := objectCounts(ctx, conn, repo)
 		gomega.Expect(after).To(gomega.Equal(before))
+	}, ginkgo.SpecTimeout(dbTimeout))
+
+	ginkgo.It("rejects a memory read when the index points at a different valid blob of the same size", func(ctx ginkgo.SpecContext) {
+		q := hive.New(conn)
+		page := bytes.Repeat([]byte{0xa5}, pageSize)
+		otherPage := bytes.Repeat([]byte{0x5a}, pageSize)
+		worker := openWorker(ctx, q, repo, "", 2)
+		name, err := q.WriteMemory(ctx, hive.WriteMemoryParams{Repository: repo, Worker: worker, Address: pageAddr, Page: page})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(q.WriteMemory(ctx, hive.WriteMemoryParams{Repository: repo, Worker: worker, Address: secondAddr, Page: otherPage})).NotTo(gomega.BeEmpty())
+		revision, err := q.PublishVersion(ctx, hive.PublishVersionParams{Repository: repo, Worker: worker, RefName: mainRef})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+		read := hive.ReadMemoryParams{Repository: repo, Revision: revision, Address: pageAddr}
+		gomega.Expect(q.ReadMemory(ctx, read)).To(gomega.Equal(page))
+		gomega.Expect(q.ReadMemory(ctx, hive.ReadMemoryParams{Repository: repo, Revision: revision, Address: secondAddr})).To(gomega.Equal(otherPage))
+		mutation, err := conn.Exec(ctx, `
+			UPDATE csf_hive_tree_paths AS path SET blob = replacement.hash
+			FROM csf_hive_objects AS replacement
+			WHERE path.repository = $1 AND path.parent = 'memory' AND path.name = $2
+			  AND replacement.repository = path.repository AND replacement.type = 'blob'
+			  AND replacement.content = $3 AND replacement.size = path.size AND replacement.hash <> path.blob`,
+			repo, name, otherPage)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(mutation.RowsAffected()).To(gomega.Equal(int64(1)))
+		_, err = q.ReadMemory(ctx, read)
+		gomega.Expect(err).To(gomega.MatchError(pgx.ErrNoRows))
+	}, ginkgo.SpecTimeout(dbTimeout))
+
+	ginkgo.It("rolls back the staged prefix on a failed capture or ref update", func(ctx ginkgo.SpecContext) {
+		q := hive.New(connect(ctx, dsn))
+		opts := hive.OpenWorkerParams{Repository: repo, MemoryStart: pageAddr, MemoryEnd: secondAddr + pageSize}
+		_, err := q.NewWorker(context.Background(), opts)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		lifetime, cancel := context.WithTimeout(ctx, dbTimeout)
+		defer cancel()
+		w, err := q.NewWorker(lifetime, opts)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		original := bytes.Repeat([]byte{42}, pageSize)
+		edit := bytes.Repeat([]byte{99}, pageSize)
+		for _, addr := range []int64{pageAddr, secondAddr} {
+			gomega.Expect(w.WriteMemory(ctx, uint64(addr), original)).To(gomega.Succeed())
+		}
+		base, err := q.PublishVersion(ctx, hive.PublishVersionParams{Repository: repo, Worker: w.ID(), RefName: mainRef})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		for _, last := range [][]byte{edit[:1], edit, nil} {
+			commitCtx, cancelCommit := context.WithCancel(ctx)
+			_, err := w.Publish(commitCtx, mainRef, "", func(_ func(uint64) ([]byte, error), write func(uint64, []byte) error) error {
+				if err := write(uint64(pageAddr), edit); err != nil {
+					return err
+				}
+				if last == nil {
+					cancelCommit()
+					return nil
+				}
+				return write(uint64(secondAddr), last)
+			})
+			cancelCommit()
+			if last == nil {
+				gomega.Expect(err).To(gomega.MatchError(context.Canceled))
+			} else {
+				gomega.Expect(err).To(gomega.MatchError(pgx.ErrNoRows))
+			}
+			var unchanged int
+			err = conn.QueryRow(ctx, `SELECT count(*) FROM hive_working_entries
+				WHERE repository = $1 AND worker = $2 AND parent = 'memory' AND content = $3`, repo, w.ID(), original).Scan(&unchanged)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(unchanged).To(gomega.Equal(2))
+			gomega.Expect(hive.New(conn).Head(ctx, hive.HeadParams{Repository: repo, RefName: mainRef})).To(gomega.Equal(base))
+		}
+	}, ginkgo.SpecTimeout(dbTimeout))
+
+	ginkgo.It("repairs missing paths on republication and rejects conflicting paths", func(ctx ginkgo.SpecContext) {
+		q := hive.New(conn)
+		worker := openWorker(ctx, q, repo, "", 0, stateFile)
+		publish := hive.PublishVersionParams{Repository: repo, Worker: worker, RefName: mainRef}
+		base, err := q.PublishVersion(ctx, publish)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		remove, err := conn.Exec(ctx, `DELETE FROM csf_hive_tree_paths WHERE repository = $1 AND parent = 'files'`, repo)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(remove.RowsAffected()).To(gomega.Equal(int64(1)))
+		publish.RefName = forkRef
+		gomega.Expect(q.PublishVersion(ctx, publish)).To(gomega.Equal(base))
+		_, err = q.ReadVersionFile(ctx, hive.ReadVersionFileParams{Repository: repo, Revision: base, Name: stateFile})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		_, err = conn.Exec(ctx, `UPDATE csf_hive_tree_paths SET kind = 'executable' WHERE repository = $1 AND parent = 'files'`, repo)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		publish.RefName = "refs/heads/conflict"
+		_, err = q.PublishVersion(ctx, publish)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		_, err = q.Head(ctx, hive.HeadParams{Repository: repo, RefName: publish.RefName})
+		gomega.Expect(err).To(gomega.MatchError(pgx.ErrNoRows))
+		_, err = conn.Exec(ctx, `UPDATE csf_hive_tree_paths SET name = 'extra', kind = 'regular'
+			WHERE repository = $1 AND parent = 'files'`, repo)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		_, err = q.PublishVersion(ctx, publish)
+		gomega.Expect(err).To(gomega.MatchError(pgx.ErrNoRows))
+	}, ginkgo.SpecTimeout(dbTimeout))
+
+	ginkgo.It("rejects invalid Git refs and reserved symlinks", func(ctx ginkgo.SpecContext) {
+		q := hive.New(conn)
+		worker := openWorker(ctx, q, repo, "", 0)
+		publish := hive.PublishVersionParams{Repository: repo, Worker: worker, RefName: mainRef}
+		base, err := q.PublishVersion(ctx, publish)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		for _, name := range []string{"feature one", "a..b", "dir/.hidden", "topic.lock", "a@{b", "dir//file", "topic\\"} {
+			publish.RefName = "refs/heads/" + name
+			_, err := q.PublishVersion(ctx, publish)
+			gomega.Expect(err).To(gomega.MatchError(pgx.ErrNoRows), name)
+			_, err = q.Fork(ctx, hive.ForkParams{Repository: repo, RefName: publish.RefName, Revision: base})
+			gomega.Expect(err).To(gomega.MatchError(pgx.ErrNoRows), name)
+		}
+		names := []string{"src/.gitmodules"}
+		_, err = q.OpenWorker(ctx, hive.OpenWorkerParams{Repository: repo, FileNames: names, Symlinks: names, MaxFileSize: pageSize})
+		gomega.Expect(err).To(gomega.HaveOccurred())
 	}, ginkgo.SpecTimeout(dbTimeout))
 
 	ginkgo.It("keeps a rolled-back publication invisible outside its transaction", func(ctx ginkgo.SpecContext) {

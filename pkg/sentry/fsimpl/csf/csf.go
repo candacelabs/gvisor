@@ -89,7 +89,7 @@ func (fs *filesystem) StatFSAt(ctx context.Context, rp *vfs.ResolvingPath) (linu
 // NewMount creates a disconnected csf mount owned by creds. The backend must
 // already contain the paths in modes, whose values are "regular", "executable",
 // or "symlink". The caller owns the returned mount reference.
-func NewMount(ctx context.Context, vfsObj *vfs.VirtualFilesystem, creds *auth.Credentials, modes map[string]string, files Files) (*vfs.Mount, error) {
+func NewMount(ctx context.Context, vfsObj *vfs.VirtualFilesystem, creds *auth.Credentials, modes map[string]string, files Files, noExec bool) (*vfs.Mount, error) {
 	if len(modes) != 0 && files == nil {
 		return nil, linuxerr.EINVAL
 	}
@@ -103,11 +103,7 @@ func NewMount(ctx context.Context, vfsObj *vfs.VirtualFilesystem, creds *auth.Cr
 	defer vfsfs.DecRef(ctx)
 
 	newDir := func() *kernfs.StaticDirectory {
-		dir := &kernfs.StaticDirectory{}
-		dir.Init(ctx, creds, linux.UNNAMED_MAJOR, devMinor, fs.NextIno(), 0700, kernfs.GenericDirectoryFDOptions{})
-		dir.InitRefs()
-		dir.OrderedChildren.Init(kernfs.OrderedChildrenOptions{})
-		return dir
+		return kernfs.NewStaticDir(ctx, creds, linux.UNNAMED_MAJOR, devMinor, fs.NextIno(), 0700, nil, kernfs.GenericDirectoryFDOptions{})
 	}
 	root := newDir()
 	var d kernfs.Dentry
@@ -167,8 +163,9 @@ func NewMount(ctx context.Context, vfsObj *vfs.VirtualFilesystem, creds *auth.Cr
 		parent.Populate(map[string]kernfs.Inode{parts[len(parts)-1]: inode})
 	}
 	return vfsObj.NewDisconnectedMount(vfsfs, d.VFSDentry(), &vfs.MountOptions{
-		Flags:  vfs.MountFlags{NoDev: true, NoSUID: true},
-		Locked: true,
+		Flags:             vfs.MountFlags{NoDev: true, NoSUID: true, NoExec: noExec},
+		Locked:            true,
+		LockSecurityFlags: true,
 	}), nil
 }
 
@@ -186,7 +183,7 @@ func splitRelativePath(name string) []string {
 }
 
 func checkOpenFlags(flags uint32) error {
-	const allowed = linux.O_ACCMODE | linux.O_TRUNC | linux.O_NOCTTY | linux.O_NOFOLLOW | linux.O_DIRECTORY | linux.O_LARGEFILE
+	const allowed = linux.O_ACCMODE | linux.O_CREAT | linux.O_TRUNC | linux.O_NOCTTY | linux.O_NOFOLLOW | linux.O_DIRECTORY | linux.O_LARGEFILE
 	if flags&^allowed != 0 {
 		return linuxerr.EOPNOTSUPP
 	}
