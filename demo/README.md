@@ -1,12 +1,22 @@
 # Candace Labs · CSF Hive Kernel
 
-The [Linux x86-64 preview](https://github.com/candacelabs/gvisor/releases/tag/hive-20270101.1)
-includes a one-command launcher, `dis`, the fork and a stock gVisor release
-for comparison. See [Setup](#setup) for Docker requirements.
+In a Linux x86-64 terminal with Docker, Compose and stock `runsc`
+registered with Docker, run:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/candacelabs/gvisor/ff064a7e7754ae05f1994c3dda65f8f67a7f2c42/demo/try | bash
+```
+
+The [launcher](try) downloads the [preview](https://github.com/candacelabs/gvisor/releases/tag/hive-20270101.1)
+once and checks its SHA-256. The archive includes `dis`, the fork and a
+stock gVisor release for comparison. Exit with Ctrl-D and repeat the
+command to return to your files. Without a terminal the launcher uses
+host GCC to run `hello.c`. In scripts, enable `pipefail` to catch a failed
+download. See [Setup](#setup) for requirements.
 
 ## Candace Labs debug shell
 
-Run `./demo/run` in a terminal from the extracted `hive-demo` directory or
+You can also run `./demo/run` from the extracted `hive-demo` directory or
 a [built checkout](#setup). Docker starts a `dis` devcontainer under its
 registered stock `runsc`. Inside it, the fork's `runsc hive-shell` starts
 a second gVisor kernel. Check the two versions and boot IDs at startup.
@@ -33,24 +43,28 @@ jobs can overlap the measurement.
 Match the kernel ID and command number in Grafana to see executable paths,
 PIDs and process results, including compiler subprocesses. The dashboard
 refreshes every five seconds. Bash builtins can run without an `execve`.
-The read-only data source sees only `csf_metrics`. It stores no command
-arguments or environment variables.
+The read-only data source sees only `csf_metrics`. The trace omits command
+arguments and environment variables. If the trace queue fills, the shell
+reports dropped events. An unobserved exit is marked at session end.
 
 `hello.c` and `copy.c` link to the native CSF mount at `/hive`. Overwrite
 these files with `>`; atomic append (`>>`) is unsupported. `/work` uses
 tmpfs for new files and executable mappings, so running `./a.out` can show
 zero SQL calls. Ctrl-D or `exit` saves `/work` as a tar archive (16 MiB
 limit), publishes it with the sources in one Hive revision and prints the
-revision ID. Reopen the shell to read it in a fresh kernel. A forced stop
-can lose unpublished changes.
+revision ID. Reopen the shell to read it in a fresh kernel. Each archive
+write replaces the growing PostgreSQL value, so large saves can be slow.
+A forced stop can lose unpublished changes.
 
 The containers stop on exit. The Docker volume retains revisions and
 metrics. Keep `${XDG_STATE_HOME:-$HOME/.local/state}/csf-hive` private;
 it contains the generated credentials. Use trusted test inputs only.
 The `hive-shell` sidecar runs the embedded ptrace Sentry with its own
 seccomp filter disabled. The stock outer kernel provides isolation.
-Guest networking is disabled. The ordinary OCI Sentry runs separately
-and keeps its normal restrictions.
+Guest networking is disabled. In the Bazel release, the ordinary OCI
+Sentry keeps its normal restrictions and excludes the embedded Gofer
+and database client. The Go source export includes the Gofer dependency
+in `boot`; use the Bazel fileset for this demo.
 
 ## Experiment
 
