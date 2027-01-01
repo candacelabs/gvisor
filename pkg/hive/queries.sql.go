@@ -45,7 +45,7 @@ func (q *Queries) FileSize(ctx context.Context, arg FileSizeParams) (int64, erro
 const fork = `-- name: Fork :one
 INSERT INTO csf_hive_refs (repository, name, target, symbolic)
 SELECT v.repository, $1::text, v.revision, '' FROM hive_versions v
-WHERE v.repository = $2 AND v.revision = $3 AND $1 <> ''
+WHERE v.repository = $2 AND v.revision = $3 AND hive_valid_ref($1)
 ON CONFLICT (repository, name) DO NOTHING
 RETURNING target
 `
@@ -224,8 +224,10 @@ func (q *Queries) ReadMemory(ctx context.Context, arg ReadMemoryParams) ([]byte,
 }
 
 const readVersionFile = `-- name: ReadVersionFile :one
-SELECT content FROM hive_files
-WHERE repository = $1 AND revision = $2 AND name = $3::text
+SELECT content FROM hive_entries
+WHERE repository = $1 AND revision = $2
+  AND parent = regexp_replace('files/' || $3::text, '/[^/]*$', '')
+  AND name = split_part($3::text, '/', -1)
 `
 
 type ReadVersionFileParams struct {
@@ -248,8 +250,10 @@ WITH bounds AS MATERIALIZED (
       AND $2::bigint BETWEEN 0 AND w.max_file_size
 )
 UPDATE hive_working_entries e
-SET content = substr(e.content, 1, b.size::integer)
-           || decode(repeat('00', greatest(0, b.size::integer - octet_length(e.content))), 'hex')
+SET content = CASE
+    WHEN b.size <= octet_length(e.content) THEN substr(e.content, 1, b.size::integer)
+    ELSE e.content || decode(repeat('00', b.size::integer - octet_length(e.content)), 'hex')
+END
 FROM bounds b
 WHERE e.repository = b.repository AND e.worker = b.worker AND e.parent = 'files' AND e.name = $1
   AND e.kind <> 'symlink'
@@ -284,8 +288,13 @@ WITH bounds AS MATERIALIZED (
       AND octet_length($3::bytea) > 0
 )
 UPDATE hive_working_entries e
-SET content = overlay(e.content || decode(repeat('00', greatest(0, b.pos::integer - octet_length(e.content))), 'hex')
-                      PLACING b.data FROM b.pos::integer + 1)
+SET content = CASE
+    WHEN b.pos = 0 AND octet_length(b.data) >= octet_length(e.content) THEN b.data
+    WHEN b.pos = octet_length(e.content) THEN e.content || b.data
+    WHEN b.pos > octet_length(e.content) THEN
+        e.content || decode(repeat('00', b.pos::integer - octet_length(e.content)), 'hex') || b.data
+    ELSE overlay(e.content PLACING b.data FROM b.pos::integer + 1)
+END
 FROM bounds b
 WHERE e.repository = b.repository AND e.worker = b.worker AND e.parent = 'files' AND e.name = $1
   AND (e.kind <> 'symlink' OR (b.pos = 0 AND e.content = ''::bytea))

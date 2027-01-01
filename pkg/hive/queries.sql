@@ -6,7 +6,7 @@ WHERE r.repository = sqlc.arg(repository) AND r.name = sqlc.arg(ref_name) AND r.
 -- name: Fork :one
 INSERT INTO csf_hive_refs (repository, name, target, symbolic)
 SELECT v.repository, sqlc.arg(ref_name)::text, v.revision, '' FROM hive_versions v
-WHERE v.repository = sqlc.arg(repository) AND v.revision = sqlc.arg(revision) AND sqlc.arg(ref_name) <> ''
+WHERE v.repository = sqlc.arg(repository) AND v.revision = sqlc.arg(revision) AND hive_valid_ref(sqlc.arg(ref_name))
 ON CONFLICT (repository, name) DO NOTHING
 RETURNING target;
 
@@ -60,8 +60,10 @@ ON CONFLICT (repository, worker, parent, name) DO UPDATE SET content = excluded.
 RETURNING name;
 
 -- name: ReadVersionFile :one
-SELECT content FROM hive_files
-WHERE repository = sqlc.arg(repository) AND revision = sqlc.arg(revision) AND name = sqlc.arg(name)::text;
+SELECT content FROM hive_entries
+WHERE repository = sqlc.arg(repository) AND revision = sqlc.arg(revision)
+  AND parent = regexp_replace('files/' || sqlc.arg(name)::text, '/[^/]*$', '')
+  AND name = split_part(sqlc.arg(name)::text, '/', -1);
 
 -- name: ReadFile :one
 SELECT substr(content, least(sqlc.arg(file_offset)::bigint, octet_length(content))::integer + 1,
@@ -84,8 +86,13 @@ WITH bounds AS MATERIALIZED (
       AND octet_length(sqlc.arg(data)::bytea) > 0
 )
 UPDATE hive_working_entries e
-SET content = overlay(e.content || decode(repeat('00', greatest(0, b.pos::integer - octet_length(e.content))), 'hex')
-                      PLACING b.data FROM b.pos::integer + 1)
+SET content = CASE
+    WHEN b.pos = 0 AND octet_length(b.data) >= octet_length(e.content) THEN b.data
+    WHEN b.pos = octet_length(e.content) THEN e.content || b.data
+    WHEN b.pos > octet_length(e.content) THEN
+        e.content || decode(repeat('00', b.pos::integer - octet_length(e.content)), 'hex') || b.data
+    ELSE overlay(e.content PLACING b.data FROM b.pos::integer + 1)
+END
 FROM bounds b
 WHERE e.repository = b.repository AND e.worker = b.worker AND e.parent = 'files' AND e.name = sqlc.arg(name)
   AND (e.kind <> 'symlink' OR (b.pos = 0 AND e.content = ''::bytea))
@@ -98,8 +105,10 @@ WITH bounds AS MATERIALIZED (
       AND sqlc.arg(size)::bigint BETWEEN 0 AND w.max_file_size
 )
 UPDATE hive_working_entries e
-SET content = substr(e.content, 1, b.size::integer)
-           || decode(repeat('00', greatest(0, b.size::integer - octet_length(e.content))), 'hex')
+SET content = CASE
+    WHEN b.size <= octet_length(e.content) THEN substr(e.content, 1, b.size::integer)
+    ELSE e.content || decode(repeat('00', b.size::integer - octet_length(e.content)), 'hex')
+END
 FROM bounds b
 WHERE e.repository = b.repository AND e.worker = b.worker AND e.parent = 'files' AND e.name = sqlc.arg(name)
   AND e.kind <> 'symlink'

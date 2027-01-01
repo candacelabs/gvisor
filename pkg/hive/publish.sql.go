@@ -10,18 +10,12 @@ import (
 )
 
 const publishVersion = `-- name: PublishVersion :one
-WITH RECURSIVE requested AS (
-    SELECT $1::text AS repository, $2::text AS worker,
-           $3::text AS ref_name, $4::text AS parent
-), draft AS (
-    SELECT requested.repository, requested.worker, requested.ref_name, requested.parent,
-           (workers.memory_end - workers.memory_start) / 4096 AS expected_pages
-    FROM requested
-    JOIN hive_workers AS workers
-      ON workers.repository = requested.repository AND workers.worker = requested.worker
-     AND workers.base_commit = requested.parent
-    JOIN csf_hive_repositories AS repositories ON repositories.name = requested.repository
-    WHERE requested.ref_name <> ''
+WITH RECURSIVE draft AS (
+    SELECT w.repository, w.worker, $1::text AS ref_name, w.base_commit AS parent,
+           (w.memory_end - w.memory_start) / 4096 AS expected_pages
+    FROM hive_workers w
+    WHERE w.repository = $2 AND w.worker = $3
+      AND w.base_commit = $4 AND hive_valid_ref($1)
 ), entries AS (
     SELECT staged.parent, string_to_array(staged.parent || '/' || staged.name, '/') AS parts,
            staged.kind, staged.content, octet_length(staged.content) AS size,
@@ -103,6 +97,11 @@ WITH RECURSIVE requested AS (
           SELECT 1 FROM paths GROUP BY path
           HAVING count(*) > 1 OR bool_or(kind = 'symlink' AND size = 0)
       )
+      AND NOT EXISTS (
+          SELECT parent, name FROM csf_hive_tree_paths
+          WHERE repository = draft.repository AND tree = root_tree.hash
+          EXCEPT SELECT parent, name FROM paths WHERE depth > 0
+      )
 ), version AS (
     SELECT repository, ref_name, parent, content, hive_object_id('commit', content)::text AS hash
     FROM commit_content
@@ -142,32 +141,37 @@ WITH RECURSIVE requested AS (
     WHERE (stored.type, stored.size, stored.content) IS DISTINCT FROM
           (excluded.type, excluded.size, excluded.content)
 ), added_index AS (
-    INSERT INTO csf_hive_tree_indexes (repository, tree, files, bytes)
+    INSERT INTO csf_hive_tree_indexes AS stored (repository, tree, files, bytes)
     SELECT changed_ref.repository, root_tree.hash, totals.files, totals.bytes
     FROM changed_ref CROSS JOIN root_tree CROSS JOIN totals
-    ON CONFLICT (repository, tree) DO NOTHING
-    RETURNING repository, tree
+    ON CONFLICT (repository, tree) DO UPDATE SET files = NULL
+    WHERE (stored.files, stored.bytes) IS DISTINCT FROM (excluded.files, excluded.bytes)
 ), stored_paths AS (
-    INSERT INTO csf_hive_tree_paths (repository, tree, parent, name, kind, blob, size)
-    SELECT added_index.repository, added_index.tree, paths.parent, paths.name, paths.kind, paths.blob, paths.size
-    FROM added_index CROSS JOIN paths
+    -- A reused tree can have an incomplete index. Fill missing paths and
+    -- abort the publication if any existing path disagrees with the tree.
+    INSERT INTO csf_hive_tree_paths AS stored (repository, tree, parent, name, kind, blob, size)
+    SELECT changed_ref.repository, root_tree.hash, paths.parent, paths.name, paths.kind, paths.blob, paths.size
+    FROM changed_ref CROSS JOIN root_tree CROSS JOIN paths
     WHERE paths.depth > 0
+    ORDER BY paths.parent, paths.name
+    ON CONFLICT (repository, tree, parent, name) DO UPDATE SET kind = NULL
+    WHERE (stored.kind, stored.blob, stored.size) IS DISTINCT FROM (excluded.kind, excluded.blob, excluded.size)
 )
 SELECT target FROM changed_ref
 `
 
 type PublishVersionParams struct {
+	RefName    string
 	Repository string
 	Worker     string
-	RefName    string
 	Parent     string
 }
 
 func (q *Queries) PublishVersion(ctx context.Context, arg PublishVersionParams) (string, error) {
 	row := q.db.QueryRow(ctx, publishVersion,
+		arg.RefName,
 		arg.Repository,
 		arg.Worker,
-		arg.RefName,
 		arg.Parent,
 	)
 	var target string

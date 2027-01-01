@@ -22,16 +22,74 @@ WHERE c.type = 'commit' AND substr(c.content, 1, 5) = 'tree '::bytea
   AND c.hash = hive_object_id(c.type, c.content)
   AND t.hash = hive_object_id(t.type, t.content);
 
+-- A tree record is "<mode> <name>\0<20-byte object ID>". In hex, the
+-- name consists of nonzero byte pairs. Require the matches to cover every
+-- byte so a match cannot start partway through a name or object ID.
+CREATE FUNCTION hive_tree_entries(data bytea) RETURNS TABLE (name text, kind text, hash text)
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+    SELECT convert_from(decode(fields[3], 'hex'), 'UTF8'),
+           CASE convert_from(decode(fields[2], 'hex'), 'UTF8')
+               WHEN '40000' THEN 'dir'
+               WHEN '100644' THEN 'regular'
+               WHEN '100664' THEN 'regular'
+               WHEN '100755' THEN 'executable'
+               WHEN '120000' THEN 'symlink'
+           END,
+           fields[4]
+    FROM (
+        SELECT fields, sum(length(fields[1])) OVER () AS matched,
+               count(*) OVER (PARTITION BY fields[3]) AS copies
+        FROM regexp_matches(encode(data, 'hex') COLLATE "C",
+            '(((?:3[0-7]){5,6})20((?:[1-9a-f].|0[1-9a-f])+)00(.{40}))', 'g') AS matches(fields)
+    ) parsed
+    WHERE matched = 2 * octet_length(data) AND copies = 1
+$$;
+
+CREATE FUNCTION hive_tree_content(repository_name text, tree_hash text) RETURNS bytea
+LANGUAGE sql STABLE STRICT PARALLEL SAFE AS $$
+    SELECT content
+    FROM (
+        SELECT * FROM csf_hive_objects WHERE repository = repository_name AND hash = tree_hash LIMIT 1
+    ) o
+    WHERE type = 'tree' AND size = octet_length(content) AND hash = hive_object_id(type, content)
+$$;
+
+-- Resolve each parent component through the authenticated directory above it.
+CREATE FUNCTION hive_directory(repository_name text, root text, path text) RETURNS bytea
+LANGUAGE sql STABLE STRICT PARALLEL SAFE AS $$
+    WITH RECURSIVE parts AS (
+        SELECT string_to_array(path, '/') AS names
+    ), walk(content, depth) AS (
+        SELECT hive_tree_content(repository_name, root), 0
+        UNION ALL
+        SELECT hive_tree_content(repository_name, e.hash), w.depth + 1
+        FROM walk w CROSS JOIN parts
+        CROSS JOIN LATERAL hive_tree_entries(w.content) e
+        WHERE w.depth < cardinality(names) AND e.kind = 'dir' AND e.name = names[w.depth + 1]
+    )
+    SELECT content FROM walk CROSS JOIN parts WHERE depth = cardinality(names)
+$$;
+
 -- Look up each object by its full key before checking its contents. The
 -- planner can otherwise hash every blob for every path in a new repository
 -- before PostgreSQL has collected statistics for it.
 CREATE VIEW hive_entries AS
-SELECT v.repository, v.revision, p.parent, p.name, p.kind, o.content
+SELECT v.repository, v.revision, d.parent, e.name::text AS name, e.kind::text AS kind, o.content
 FROM hive_versions v
-JOIN csf_hive_tree_paths p USING (repository, tree)
+CROSS JOIN LATERAL (
+    -- Verify the directory once for all its index entries.
+    SELECT DISTINCT parent FROM csf_hive_tree_paths WHERE repository = v.repository AND tree = v.tree
+) d
+CROSS JOIN LATERAL hive_tree_entries(hive_directory(v.repository, v.tree, d.parent)) e
+CROSS JOIN LATERAL (
+    SELECT blob, size FROM csf_hive_tree_paths
+    WHERE repository = v.repository AND tree = v.tree AND parent = d.parent AND name = e.name
+      AND kind = e.kind AND blob = e.hash
+    LIMIT 1
+) p
 CROSS JOIN LATERAL (
     SELECT * FROM csf_hive_objects
-    WHERE repository = p.repository AND hash = p.blob
+    WHERE repository = v.repository AND hash = p.blob
     LIMIT 1
 ) o
 WHERE o.type = 'blob' AND p.size = o.size
@@ -40,6 +98,13 @@ WHERE o.type = 'blob' AND p.size = o.size
 CREATE VIEW hive_files AS
 SELECT repository, revision, substr(parent || '/' || name, 7)::text AS name, kind, content
 FROM hive_entries WHERE parent = 'files' OR starts_with(parent, 'files/');
+
+-- Worker refs are fully qualified Git references.
+CREATE FUNCTION hive_valid_ref(ref text) RETURNS boolean
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+    SELECT ref LIKE 'refs/%'
+       AND ref !~ '[[:cntrl:] ~^:?*\[\\]|\.\.|@\{|//|/\.|\.lock(/|$)|[/.]$'
+$$;
 
 CREATE FUNCTION hive_valid_path(path text) RETURNS boolean
 LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
@@ -75,5 +140,7 @@ CREATE TABLE hive_working_entries (
         WHEN 'memory' THEN kind = 'regular' AND name ~ '^[0-9a-f]{13}000$' AND octet_length(content) = 4096
         WHEN 'files' THEN hive_valid_path(name)
         ELSE false END),
+    CHECK (kind <> 'symlink' OR lower(rtrim(split_part(name, '/', -1), ' .')) NOT IN
+           ('.gitmodules', '.gitattributes', '.gitignore', '.mailmap')),
     CHECK (kind <> 'symlink' OR content = ''::bytea OR hive_valid_path(convert_from(content, 'UTF8')))
 );
