@@ -15,17 +15,27 @@
 package bpf
 
 import (
+	"fmt"
+	"strings"
 	"testing"
+
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
 )
 
-func TestDecode(t *testing.T) {
-	for _, test := range []struct {
-		filter   Instruction
-		expected string
-		fail     bool
-	}{
+type decodeTest struct {
+	filter   Instruction
+	expected string
+	fail     bool
+}
+
+func decodeTests() []decodeTest {
+	return []decodeTest{
 		{filter: Stmt(Ld+Imm, 10), expected: "A <- 10"},
 		{filter: Stmt(Ld+Abs+W, 10), expected: "A <- P[10:4]"},
+		{filter: Stmt(Ld+Abs+H, 10), expected: "A <- P[10:2]"},
+		{filter: Stmt(Ld+Abs+B, 10), expected: "A <- P[10:1]"},
+		{filter: Stmt(Ld+Ind+W, 10), expected: "A <- P[X+10:4]"},
 		{filter: Stmt(Ld+Ind+H, 10), expected: "A <- P[X+10:2]"},
 		{filter: Stmt(Ld+Ind+B, 10), expected: "A <- P[X+10:1]"},
 		{filter: Stmt(Ld+Mem, 10), expected: "A <- M[10]"},
@@ -34,6 +44,7 @@ func TestDecode(t *testing.T) {
 		{filter: Stmt(Ldx+Mem, 10), expected: "X <- M[10]"},
 		{filter: Stmt(Ldx+Len, 0), expected: "X <- len"},
 		{filter: Stmt(Ldx+Msh, 10), expected: "X <- 4*(P[10:1]&0xf)"},
+		{filter: Stmt(Ldx+Msh+B, 10), expected: "X <- 4*(P[10:1]&0xf)"},
 		{filter: Stmt(St, 10), expected: "M[10] <- A"},
 		{filter: Stmt(Stx, 10), expected: "M[10] <- X"},
 		{filter: Stmt(Alu+Add+K, 10), expected: "A <- A + 10"},
@@ -71,7 +82,11 @@ func TestDecode(t *testing.T) {
 		{filter: Stmt(Misc+Tax, 0), expected: "X <- A"},
 		{filter: Stmt(Misc+Txa, 0), expected: "A <- X"},
 		{filter: Stmt(Ld+Ind+Msh, 0), fail: true},
-	} {
+	}
+}
+
+func TestDecode(t *testing.T) {
+	for _, test := range decodeTests() {
 		got, err := Decode(test.filter)
 		if test.fail {
 			if err == nil {
@@ -89,6 +104,72 @@ func TestDecode(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestDecoderCoverage(t *testing.T) {
+	gomega.RegisterFailHandler(ginkgo.Fail)
+	ginkgo.RunSpecs(t, "Classic BPF decoder")
+}
+
+var _ = ginkgo.Describe("Decoder examples", func() {
+	ginkgo.It("covers every opcode accepted by Compile and executed by both interpreters", func() {
+		covered := make(map[uint16]bool)
+		for _, test := range decodeTests() {
+			if !test.fail {
+				covered[test.filter.OpCode] = true
+			}
+		}
+		var executable int
+		var missing []string
+		// Only the low byte encodes an opcode. Nonzero X and K permit
+		// division, and two returns accommodate a jump past the first.
+		input := Input{1, 2, 3, 4, 5, 6, 7, 8}
+		for code := range uint16(256) {
+			insns := []Instruction{Stmt(Ldx|Imm, 1), Stmt(code, 1), Stmt(Ret|A, 0), Stmt(Ret|K, 1)}
+			p, err := Compile(insns, false)
+			if err != nil {
+				// Decode also accepts the word-sized spelling of Msh.
+				if covered[code] && code != Ldx|Msh {
+					ginkgo.Fail(fmt.Sprintf("Compile rejected decoder example %#x: %v", code, err))
+				}
+				continue
+			}
+			got, err := Exec[NativeEndian](p, input)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred(), "Exec(%#x)", code)
+			metrics, err := InstrumentedExec[NativeEndian](p, input)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred(), "InstrumentedExec(%#x)", code)
+			gomega.Expect(metrics.Coverage[1]).To(gomega.BeTrue(), "opcode %#x", code)
+			gomega.Expect(metrics.ReturnValue).To(gomega.Equal(got), "opcode %#x", code)
+			executable++
+			if !covered[code] {
+				missing = append(missing, decodeExample(code))
+			}
+		}
+		ginkgo.GinkgoWriter.Printf("TestDecode: %d/%d executable opcodes\n", executable-len(missing), executable)
+		if len(missing) != 0 {
+			ginkgo.Fail("missing decoder examples:\n" + strings.Join(missing, "\n"))
+		}
+	})
+})
+
+// decodeExample generates a Go test row for a missing packet load. Derive
+// the expected text from the addressing mode and width without calling Decode.
+func decodeExample(code uint16) string {
+	if code == Ldx|Msh|B {
+		return `{filter: Stmt(Ldx+Msh+B, 10), expected: "X <- 4*(P[10:1]&0xf)"},`
+	}
+	for _, mode := range []struct {
+		opcode uint16
+		name   string
+		offset string
+	}{{Abs, "Abs", "10"}, {Ind, "Ind", "X+10"}} {
+		for i, size := range []uint16{W, H, B} {
+			if code == Ld|mode.opcode|size {
+				return fmt.Sprintf(`{filter: Stmt(Ld+%s+%c, 10), expected: "A <- P[%s:%d]"},`, mode.name, "WHB"[i], mode.offset, 4>>i)
+			}
+		}
+	}
+	return fmt.Sprintf("opcode %#x needs a decoder example", code)
 }
 
 func TestDecodeInstructions(t *testing.T) {

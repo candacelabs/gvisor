@@ -29,3 +29,26 @@ apply to declared function and method names only.
 
 The counts are observations at the last update. Only `Exceptions` limits
 changes. Review edits to that field as changes to lint policy.
+
+## Classic BPF decoder coverage
+
+Run the executable part of the study with:
+
+```sh
+make test TARGETS=//pkg/bpf:bpf_test \
+    OPTIONS="--nocache_test_results --test_output=all --test_arg=-ginkgo.v"
+```
+
+`TestDecoderCoverage` tries all 256 low-byte opcodes in a short program.
+Each accepted program must run through `Exec` and `InstrumentedExec` with
+the same return value. The test checks for a positive `TestDecode` example
+by opcode value. This measures encodings, not all operands or paths.
+
+At `5fab8e5fc630`, 45 of the 49 executable opcodes had examples. The test
+generated Go rows for `0x28` (absolute halfword), `0x30` (absolute byte),
+`0x40` (indirect word) and `0xb1` (masked byte). The complete table covers
+49 of 49. `Ldx+Msh` remains a separate decoder-only example.
+
+If coverage falls, the failure prints missing packet load rows for review.
+Other opcodes require an independently written example. Add the examples
+to `decodeTests` and rerun the command until no rows are missing.
