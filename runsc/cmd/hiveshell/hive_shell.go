@@ -141,7 +141,7 @@ func shellDB(ctx context.Context, db, user, key string) (*pgxpool.Pool, error) {
 func runHiveShell(ctx context.Context, conf *config.Config) (linux.WaitStatus, error) {
 	url := os.Getenv("HIVE_DASHBOARD")
 	if url == "" {
-		return 0, errors.New("use ./demo/run in a terminal")
+		return 0, errors.New("use the interactive launcher in demo/README.md")
 	}
 	db, err := shellDB(ctx, "csf", "csf", "csf")
 	if err != nil {

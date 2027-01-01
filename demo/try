@@ -19,6 +19,10 @@ if [[ $(uname -sm) != 'Linux x86_64' || $EUID == 0 ]]; then
     exit 1
 fi
 command -v jq >/dev/null || { echo 'The demo requires jq.' >&2; exit 1; }
+if (( $# == 1 )) && [[ $1 == stock || $1 == fork ]]; then
+    echo "$1 needs a C file or command. To enter Hive, run the launcher without arguments." >&2
+    exit 2
+fi
 
 tag=hive-20270101.2
 sha=78ca030d2bc1ac3b44f3ee5e5f67cd2f2846cbdf08fb24af4fae1cd7c7ec3e26
@@ -37,9 +41,13 @@ if [[ ! -d $base/$tag ]]; then
     )
 fi
 
-# Bash reads the script from stdin. Reopen the output tty for both directions.
-if [[ -t 1 ]]; then
-    exec "$base/$tag/demo/run" "$@" <>/proc/self/fd/1
+cd -P "$base/$tag/demo"
+if (( $# == 0 )); then
+    if [[ -t 1 ]]; then
+        # Bash reads the script from stdin. Reopen the output tty for Hive.
+        unset GVISOR_SIDECAR_BINARIES_DIR
+        exec bash shell "$PWD/fork" <>/proc/self/fd/1
+    fi
+    set -- fork hello.c
 fi
-if (( $# == 0 )); then set -- fork hello.c; fi
-exec "$base/$tag/demo/run" "$@"
+exec ./run "$@" </dev/null
