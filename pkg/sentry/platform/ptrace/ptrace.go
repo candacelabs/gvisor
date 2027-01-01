@@ -59,15 +59,9 @@ import (
 )
 
 var (
-	// stubStart is the link address for our stub, and determines the
-	// maximum user address. This is valid only after a call to stubInit.
-	//
-	// We attempt to link the stub here, and adjust downward as needed.
-	stubStart uintptr = stubInitAddress
-
-	// stubEnd is the first byte past the end of the stub, as with
-	// stubStart this is valid only after a call to stubInit.
-	stubEnd uintptr
+	// [stubStart, stubEnd) is the stub mapping after stubInit. Guest
+	// applications can only use addresses below stubStart.
+	stubStart, stubEnd uintptr
 
 	// stubInitialized controls one-time stub initialization.
 	stubInitialized sync.Once
