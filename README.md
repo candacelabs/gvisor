@@ -6,6 +6,23 @@
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17098/badge)](https://www.bestpractices.dev/projects/17098)
 [![code search](https://img.shields.io/badge/code-search-blue)](https://cs.opensource.google/gvisor/gvisor)
 
+## Candace Labs · CSF Hive Kernel
+
+The [one-command demo](demo/README.md) opens a single shell in the Hive
+kernel. Docker manages **two sibling containers** on one Linux host. The
+**two nested gVisor kernels** both run inside the `dis` devcontainer.
+
+```text
+Docker Engine (on bare metal or in an existing VM)
+├── dis devcontainer · stock runsc
+│   ├── PostgreSQL 17 (PID 1)
+│   └── fork's runsc hive-shell
+│       └── CSF Hive Kernel → Bash, GCC and your programs
+└── Grafana · Docker Compose → read-only access to csf_metrics
+```
+
+See the [startup sequence, kernel boundaries and data flow](demo/README.md#interactive-demo-topology).
+
 ## What is gVisor?
 
 **gVisor** provides a strong layer of isolation between running applications and

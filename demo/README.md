@@ -4,7 +4,7 @@ In a Linux x86-64 terminal with Docker, Compose v2.26.0 or newer and
 stock `runsc` registered with Docker, run:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/candacelabs/gvisor/bf7d6a8ed8ea589771fe73fe1da3aa67ce606a1a/demo/try | bash
+curl -fsSL https://raw.githubusercontent.com/candacelabs/gvisor/03392fd3bbda253e6e90e004d12a9c44846ce92a/demo/try | bash
 ```
 
 The [launcher](try) downloads the [preview](https://github.com/candacelabs/gvisor/releases/tag/hive-20270101.2)
@@ -16,17 +16,12 @@ download. See [Setup](#setup) for requirements.
 
 ## Candace Labs debug shell
 
-You can also run `./demo/run` from the extracted `hive-demo` directory or
-a [built checkout](#setup). Stock `runsc` runs the `dis` devcontainer.
-PostgreSQL 17 runs there as the `postgres` user. Inside the same container,
-the fork's `runsc hive-shell` boots a second gVisor kernel with Bash, GCC
-and `vi`. Check the two versions and boot IDs at startup.
-
-Docker Compose runs Grafana outside `dis`. It connects to PostgreSQL
-through the same Unix socket as the fork, using a read-only metrics role.
-Open the printed `http://127.0.0.1:…/d/hive-io` link on the same machine.
-Sign in as `admin` with the password from the file shown at startup. Read
-that file in a second **host** terminal. The guest has no database credentials.
+The command above takes you directly to `hive /work ›`. Startup prints
+[two kernel versions and boot IDs](#interactive-demo-topology) on the
+way to this single prompt. Open the printed
+`http://127.0.0.1:…/d/hive-io` link on the Docker host. Sign in to Grafana
+as `admin` with the password from the file shown at startup. Read that
+file in a second **host** terminal.
 
 ```sh
 cat hello.c
@@ -48,6 +43,59 @@ The read-only data source sees only `csf_metrics`. The trace omits command
 arguments and environment variables. If the trace queue fills, the shell
 reports dropped events. An unobserved exit is marked at session end.
 
+## Interactive demo topology
+
+**PostgreSQL and Bash share one Docker container and run under different
+kernels.** Grafana runs in a second container on the same Docker host.
+The host can be a physical machine or an existing VM, such as a KVM guest.
+The demo starts no additional VMs.
+
+```text
+Linux host · one Docker Engine
+├── Container 1: dis devcontainer
+│   └── Outer sandbox: stock gVisor (systrap)
+│       ├── PostgreSQL 17 · PID 1, user postgres
+│       │   ├── csf          · Hive revisions
+│       │   └── csf_metrics  · command and process records
+│       └── Fork's runsc hive-shell · database client
+│           └── Inner sandbox: CSF Hive Kernel (ptrace)
+│               ├── Bash, GCC, vi and your programs
+│               ├── /hive    · native CSF mount
+│               └── /work    · tmpfs
+└── Container 2: Grafana (Docker's default runtime)
+```
+
+### Who starts what
+
+The [launcher](try) runs [these steps](shell) automatically. `dis shell`
+and `runsc hive-shell` are two stages of the same launch.
+
+1. `dis up` asks Docker to start the devcontainer with the host's registered
+   stock `runsc`, selected by [`dis.runtime`](.dis/Dockerfile). The launcher
+   checks PostgreSQL and both databases before it starts Grafana.
+2. Docker Compose starts [Grafana](compose.yaml) alongside `dis`. With the
+   tested `runc` default, the host Linux kernel handles Grafana's system
+   calls. If Docker defaults to `runsc`, Grafana gets its own gVisor sandbox.
+3. `dis shell` uses Docker exec to run [`/workspace/enter`](enter) in the
+   existing devcontainer. That script immediately hands control to the
+   fork's `runsc hive-shell`. Stock gVisor handles system calls from the
+   fork and PostgreSQL.
+4. The fork starts the inner kernel, which handles system calls from
+   Bash and its children. This is where you get the prompt. Docker still
+   sees two containers.
+
+At the Hive prompt, `cat /proc/sys/kernel/random/boot_id` prints the **Hive
+kernel** ID. The launcher reads the **Stock kernel** ID before it starts
+the fork.
+
+### Data flow and shutdown
+
+The fork connects to PostgreSQL through `/workspace/socket`. It uses `csf`
+for workspace data and writes execution records to `csf_metrics`. Grafana
+mounts the same Unix socket directory at `/socket` and reads only
+`csf_metrics`. The inner shell has no database socket, credentials or
+external network access.
+
 `hello.c` and `copy.c` link to the native CSF mount at `/hive`. Overwrite
 these files with `>`; atomic append (`>>`) is unsupported. `/work` uses
 tmpfs for new files and executable mappings, so running `./a.out` can show
@@ -58,17 +106,17 @@ write replaces the growing PostgreSQL value, so large saves can be slow.
 A forced stop can lose unpublished changes and leave the interrupted
 worker's staging rows in PostgreSQL.
 
-The containers stop on exit. A named Docker volume retains revisions and
-metrics across devcontainer replacements. The launcher reuses the volume
-from `hive-20270101.1` on the same Docker host with the same state directory.
+On a clean exit, both nested kernels stop and the launcher removes both
+containers. A named Docker volume retains revisions and metrics across
+devcontainer replacements. The launcher reuses the volume from
+`hive-20270101.1` on the same Docker host with the same state directory.
 Keep `${XDG_STATE_HOME:-$HOME/.local/state}/csf-hive` private;
 it contains the generated credentials. Use trusted test inputs only.
 The `hive-shell` sidecar runs the embedded ptrace Sentry with its own
 seccomp filter disabled. The stock outer kernel provides isolation.
-Guest networking is disabled. In the Bazel release, the ordinary OCI
-Sentry keeps its normal restrictions and excludes the embedded Gofer
-and database client. The Go source export includes the Gofer dependency
-in `boot`; use the Bazel fileset for this demo.
+In the Bazel release, the ordinary OCI Sentry keeps its normal restrictions
+and excludes the embedded Gofer and database client. The Go source export
+includes the Gofer dependency in `boot`; use the Bazel fileset for this demo.
 
 ## Experiment
 
@@ -94,26 +142,24 @@ Saving the agent and simulator state together in PostgreSQL would let us
 branch from the same decision point and compare the outcomes of different
 actions in simulation before trying them on hardware.
 
-## Run from a checkout
+## Noninteractive examples and benchmarks
 
 The demo measures how long it takes to commit selected memory pages and
 read them in a fresh kernel. The notebook estimates how much of the commit
 time could overlap with the wait. The agent loop, robot safety proofs and
 RL training are future work.
 
-From the repository root:
+From a [built checkout](#setup), these commands run once and exit:
 
 ```sh
-./demo/run                  # Bash in our fork; exit with Ctrl-D
-./demo/run stock            # Bash in stock gVisor
 ./demo/run fork hello.c     # compile and run demo/work/hello.c in our fork
 ./demo/run stock hello.c    # run the same source in stock
 ./demo/run compare          # two 1 MiB trials with PostgreSQL readback
 ./demo/run stack 40         # disconnect inside add_two(40), resume and return 42
 ```
 
-Stock and explicit commands such as `./demo/run fork hello.c` use the host
-`demo/work` directory and rootless systrap. The debug shell seeds its own
+The `stock` and `fork` examples use the host `demo/work` directory and
+rootless systrap. The debug shell seeds its own
 database from the two C files on first use. All modes use a read-only `/usr`
 and an ordinary volatile heap.
 
