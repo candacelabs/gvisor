@@ -127,3 +127,18 @@ func (l *LimitSet) pollAfterUpdates(updates []Limit, nfds uint) (rejected bool) 
 	}
 	return l.pollRejects(nfds)
 }
+
+// Updates to a copy leave the original limits intact.
+requires parent != nil && acc(&parent.data) && parent.data != nil && acc(parent.data)
+requires NumberOfFiles elem parent.data
+requires parent.data[NumberOfFiles].Cur <= parent.data[NumberOfFiles].Max
+requires acc(updates) && len(updates) <= 9223372036854775807
+ensures acc(&parent.data) && parent.data != nil && acc(parent.data) && acc(updates)
+ensures parent.data === old(parent.data)
+ensures dict(parent.data) == old(dict(parent.data))
+ensures !rejected ==> uint64(nfds) <= old(parent.data[NumberOfFiles].Max)
+decreases
+func (parent *LimitSet) pollInCopy(updates []Limit, nfds uint) (rejected bool) {
+	child := parent.GetCopy()
+	return child.pollAfterUpdates(updates, nfds)
+}

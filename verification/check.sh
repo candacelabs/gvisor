@@ -38,7 +38,7 @@ if ! jq -e '
         (.viperMembers | length > 0 and all(.[]; .hasBody and .verified and .success)))
     and ((["limits.*LimitSet.Get", "limits.*LimitSet.GetCapped", "limits.*LimitSet.GetCopy",
            "limits.*LimitSet.Set", "limits.*LimitSet.pollRejects", "limits.*LimitSet.pollAfterUpdates",
-           "limits.limitAt"] - map(.name)) == [])
+           "limits.*LimitSet.pollInCopy", "limits.limitAt"] - map(.name)) == [])
 ' "$tmp/stats.json" >/dev/null; then
     echo "Gobra did not verify all required bodies." >&2
     exit 1

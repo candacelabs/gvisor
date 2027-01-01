@@ -35,6 +35,9 @@ Go 1.23 or later, run `GO111MODULE=off go run verification/extract.go`.
     every count that passes the guard is at most the **original hard limit**.
     The harness takes an arbitrary slice of requests, with the Go `int`
     bound on its length. Each iteration preserves the bound, even on error.
+*   `pollInCopy` runs the same sequence on a `GetCopy` result. The original
+    map stays unchanged. Its initial hard limit still bounds every count
+    that passes the guard in the copy.
 
 ## Boundary
 
