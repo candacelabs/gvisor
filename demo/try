@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Copyright 2027 The gVisor Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+set -euo pipefail
+if [[ $(uname -sm) != 'Linux x86_64' || $EUID == 0 ]]; then
+    echo 'Use an unprivileged Linux x86-64 account.' >&2
+    exit 1
+fi
+command -v jq >/dev/null || { echo 'The demo requires jq.' >&2; exit 1; }
+
+tag=hive-20270101.0
+sha=23b6c16573b1bbda965c88665646547e8fc27f0a9890425cde54c4608727c95a
+base=${XDG_DATA_HOME:-$HOME/.local/share}/csf-hive
+if [[ ! -d $base/$tag ]]; then
+    (
+        umask 077
+        mkdir -p "$base"
+        tmp=$(mktemp -d "$base/.download.XXXXXXXX")
+        trap 'rm -rf "$tmp"' EXIT
+        curl -fSL --progress-bar -o "$tmp/demo.tar.gz" \
+            "https://github.com/candacelabs/gvisor/releases/download/$tag/hive-demo-x86_64.tar.gz"
+        sha256sum --check --quiet <<<"$sha  $tmp/demo.tar.gz"
+        tar -xzf "$tmp/demo.tar.gz" -C "$tmp"
+        mv -T "$tmp/hive-demo" "$base/$tag"
+    )
+fi
+
+# Bash reads the script from stdin. Reopen the output tty for both directions.
+if [[ -t 1 ]]; then
+    exec "$base/$tag/demo/run" "$@" <>/proc/self/fd/1
+fi
+if (( $# == 0 )); then set -- fork hello.c; fi
+exec "$base/$tag/demo/run" "$@"
