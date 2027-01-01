@@ -2,5 +2,6 @@
 /boot_test
 /.initdb
 /results/
+/recorded/
 /work/copy
 /work/a.out

@@ -40,6 +40,10 @@ go to `demo/results/`. `plain.csv` and `samples.csv` contain nanoseconds;
 `clock_ns` and `repeat_ns` time an empty clock interval and another copy
 after checking the output. `queries.csv` records PostgreSQL Execute times in
 microseconds. Trial zero contains the seed and final readback queries.
+Open `demo/Copy.ipynb` in Jupyter to run the sweep and compare the results
+with the estimates in `demo/predictions.csv`. The analysis uses NumPy, pandas
+and Matplotlib. With the recorded data in `demo/recorded/`, `HIVE_ROUNDS=0`
+replays the measurements without starting PostgreSQL or gVisor.
 
 ### A stack in SQL
 

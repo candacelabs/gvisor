@@ -86,9 +86,10 @@ elapsed=$(( $(date +%s%N) - start ))
 transactions=$(( $(stats) - commits ))
 after=$(storage)
 grep -q 'SUCCESS! -- 1 Passed' "$out/guest.log"
-test "$(grep -c '^sample,' "$out/guest.log")" = "$trials"
 echo 'pages,round,boot_id,first_ns,copy_ns,publish_ns,durable_ns,before,after,parent,revision,clock_ns,repeat_ns' > "$out/samples.csv"
-sed -n 's/^sample,//p' "$out/guest.log" >> "$out/samples.csv"
+# Ginkgo may print an S without a newline for each preceding skipped spec.
+sed -n 's/^S*sample,//p' "$out/guest.log" >> "$out/samples.csv"
+test "$(wc -l < "$out/samples.csv")" = "$((trials+1))"
 awk 'BEGIN {print "trial,operation,execute_us"}
      /duration: .* ms +execute .*: -- name: / {
          if ($9=="Fork") trial=++n
