@@ -9,8 +9,9 @@
 ## Candace Labs · CSF Hive Kernel
 
 The [one-command demo](demo/README.md) opens a single shell in the Hive
-kernel. Docker manages **two sibling containers** on one Linux host. The
-**two nested gVisor kernels** both run inside the `dis` devcontainer.
+kernel. Docker manages **two sibling containers** on one Linux host. Stock
+gVisor provides the outer sandbox for `dis`. The fork starts a **nested
+gVisor kernel** inside that sandbox.
 
 ```text
 Docker Engine (on bare metal or in an existing VM)

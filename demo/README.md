@@ -4,12 +4,13 @@ In a Linux x86-64 terminal with Docker, Compose v2.26.0 or newer and
 stock `runsc` registered with Docker, run:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/candacelabs/gvisor/03392fd3bbda253e6e90e004d12a9c44846ce92a/demo/try | bash
+curl -fsSL https://raw.githubusercontent.com/candacelabs/gvisor/6fe836f4f8fb263bd2d1d09c10fea7b333d10a04/demo/try | bash
 ```
 
 The [launcher](try) downloads the [preview](https://github.com/candacelabs/gvisor/releases/tag/hive-20270101.2)
-once and checks its SHA-256. The archive includes `dis`, the fork and a
-stock gVisor release for comparison. Exit with Ctrl-D and repeat the
+once and checks its SHA-256. The archive includes
+[`dis`](https://github.com/candacelabs/dis/tree/04e5b773c88f7d7605f2d0a04c23012ffa35a095),
+the fork and a stock gVisor release for comparison. Exit with Ctrl-D and repeat the
 command to return to your files. Without a terminal the launcher uses
 host GCC to run `hello.c`. In scripts, enable `pipefail` to catch a failed
 download. See [Setup](#setup) for requirements.
@@ -48,7 +49,8 @@ reports dropped events. An unobserved exit is marked at session end.
 **PostgreSQL and Bash share one Docker container and run under different
 kernels.** Grafana runs in a second container on the same Docker host.
 The host can be a physical machine or an existing VM, such as a KVM guest.
-The demo starts no additional VMs.
+In the tested configuration, stock `runsc` uses its default `systrap`
+platform and neither sandbox starts another VM.
 
 ```text
 Linux host · one Docker Engine
@@ -206,8 +208,7 @@ each start and remove a private PostgreSQL 17 cluster under the user's state
 directory. Install `pgcrypto` and set `PG_BIN` to the PostgreSQL binary
 directory if needed.
 
-For a source checkout install [the bundled dis revision](https://github.com/candacelabs/dis/tree/04e5b773c88f7d7605f2d0a04c23012ffa35a095)
-on `PATH` or at `demo/dis`. Build the fork once from the repository root:
+For the fork and benchmark examples, build once from the repository root:
 
 ```sh
 make build DOCKER_BUILD=false TARGETS='//:release //runsc/boot:boot_test'

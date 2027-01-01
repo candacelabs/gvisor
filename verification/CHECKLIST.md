@@ -133,5 +133,8 @@ r="$out/runsc"
   Compile and run `hello.c`. Check `/work/a.out` and the SQL counters in
   Grafana. Interrupt `sleep` and check `$?` is 130. Edit a file in `/work`
   on the first run and confirm it persists on the second.
-  Without a terminal, expect `Hello from hive-fork`.
+  Without a terminal, expect `Hello from hive-fork`. Check that bare `stock`
+  and `fork` arguments return status 2 without opening a shell. For both
+  modes, pipe input to a one-shot command and check the output, e.g.
+  `printf 'test\n' | ./demo/try fork cat` must print `test`.
 - [ ] For proof claims run `./verification/check.sh` and state the [limits, poll and FD scope](README.md#boundary).

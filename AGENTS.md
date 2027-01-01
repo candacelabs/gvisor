@@ -7,8 +7,9 @@ It opens one Hive prompt. `dis shell` and `runsc hive-shell` are successive
 internal steps. Reserve `demo/run` for noninteractive examples and benchmarks.
 
 The [interactive demo](demo/README.md#interactive-demo-topology) uses one
-Linux Docker host (physical or virtual) and two sibling containers. It starts
-no VMs. Keep the host's registered `runsc` stock.
+Linux Docker host (physical or virtual) and two sibling containers. The
+tested systrap/ptrace configuration starts no new VMs. Keep the host's
+registered `runsc` stock.
 
 -   `dis up` selects stock `runsc` for the devcontainer. Its outer gVisor
     kernel runs PostgreSQL 17 as PID 1 and the fork's `runsc` process.
