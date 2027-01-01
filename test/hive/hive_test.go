@@ -413,6 +413,23 @@ var _ = ginkgo.Describe("Hive snapshots", func() {
 		gomega.Expect(err).To(gomega.MatchError(pgx.ErrNoRows))
 	}, ginkgo.SpecTimeout(dbTimeout))
 
+	ginkgo.It("parses whole tree records even when names contain mode prefixes and IDs contain NULs", func(ctx ginkgo.SpecContext) {
+		name := "100644 " + strings.Repeat("x", 248)
+		record := append([]byte("100755 "+name+"\x00"), make([]byte, 20)...)
+		tree := append(bytes.Clone(record), []byte("100644 next\x00")...)
+		tree = append(tree, bytes.Repeat([]byte{0xff}, 20)...)
+		var names []string
+		err := conn.QueryRow(ctx, `SELECT array_agg(name ORDER BY name) FROM hive_tree_entries($1)`, tree).Scan(&names)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(names).To(gomega.Equal([]string{name, "next"}))
+		for _, malformed := range [][]byte{tree[:len(tree)-1], append(bytes.Clone(record), record...)} {
+			var count int
+			err := conn.QueryRow(ctx, `SELECT count(*) FROM hive_tree_entries($1)`, malformed).Scan(&count)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(count).To(gomega.BeZero())
+		}
+	}, ginkgo.SpecTimeout(dbTimeout))
+
 	ginkgo.It("rejects invalid paths and file-directory collisions", func(ctx ginkgo.SpecContext) {
 		q := hive.New(conn)
 		for _, paths := range [][]string{

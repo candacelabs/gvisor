@@ -22,32 +22,40 @@ WHERE c.type = 'commit' AND substr(c.content, 1, 5) = 'tree '::bytea
   AND c.hash = hive_object_id(c.type, c.content)
   AND t.hash = hive_object_id(t.type, t.content);
 
--- A tree record is "<mode> <name>\0<20-byte object ID>". In hex, the
--- name consists of nonzero byte pairs. Require the matches to cover every
--- byte so a match cannot start partway through a name or object ID.
+-- A tree record is "<mode> <name>\0<20-byte object ID>". Search only the
+-- header (6 mode digits, space, NAME_MAX bytes and NUL). Start the next
+-- search after the binary ID, which can itself contain NUL bytes.
 CREATE FUNCTION hive_tree_entries(data bytea) RETURNS TABLE (name text, kind text, hash text)
 LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
-    SELECT convert_from(decode(fields[3], 'hex'), 'UTF8'),
-           CASE convert_from(decode(fields[2], 'hex'), 'UTF8')
+    WITH RECURSIVE records(first_byte, nul) AS (
+        SELECT 1, position('\x00'::bytea IN substr(data, 1, 263))
+        UNION ALL
+        SELECT nul + 21, nul + 20 + position('\x00'::bytea IN substr(data, nul + 21, 263))
+        FROM records WHERE nul >= first_byte AND nul + 20 < octet_length(data)
+    ), entries AS (
+        SELECT convert_from(substr(data, first_byte, nul - first_byte), 'UTF8') AS header,
+               encode(substr(data, nul + 1, 20), 'hex') AS hash
+        FROM records
+        WHERE nul >= first_byte
+          AND (SELECT max(nul) FROM records WHERE nul >= first_byte) + 20 = octet_length(data)
+    ), fields AS (
+        SELECT substr(header, strpos(header, ' ') + 1) AS name, split_part(header, ' ', 1) AS mode, hash
+        FROM entries WHERE strpos(header, ' ') > 0
+    )
+    SELECT name, CASE max(mode)
                WHEN '40000' THEN 'dir'
                WHEN '100644' THEN 'regular'
                WHEN '100664' THEN 'regular'
                WHEN '100755' THEN 'executable'
                WHEN '120000' THEN 'symlink'
-           END,
-           fields[4]
-    FROM (
-        SELECT fields, sum(length(fields[1])) OVER () AS matched,
-               count(*) OVER (PARTITION BY fields[3]) AS copies
-        FROM regexp_matches(encode(data, 'hex') COLLATE "C",
-            '(((?:3[0-7]){5,6})20((?:[1-9a-f].|0[1-9a-f])+)00(.{40}))', 'g') AS matches(fields)
-    ) parsed
-    WHERE matched = 2 * octet_length(data) AND copies = 1
+           END, max(hash)
+    FROM fields GROUP BY name HAVING count(*) = 1
 $$;
 
 CREATE FUNCTION hive_tree_content(repository_name text, tree_hash text) RETURNS bytea
 LANGUAGE sql STABLE STRICT PARALLEL SAFE AS $$
-    SELECT content
+    -- Detoast the tree once instead of decompressing it for each record.
+    SELECT substr(content, 1)
     FROM (
         SELECT * FROM csf_hive_objects WHERE repository = repository_name AND hash = tree_hash LIMIT 1
     ) o
