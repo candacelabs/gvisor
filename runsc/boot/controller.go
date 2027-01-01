@@ -995,7 +995,7 @@ func (cm *containerManager) ContainerRuntimeState(cid *string, state *sentryapi.
 // +checklocksexclude:cm.l.k.fsSaveMu
 func (cm *containerManager) FSSave(args *sentryapi.FSSaveArgs, _ *struct{}) error {
 	log.Debugf("containerManager.FSSave")
-	kopts, err := convertToKernelFSSaveOpts(args)
+	kopts, err := cm.l.convertToKernelFSSaveOpts(args)
 	if err != nil {
 		cm.l.k.SignalAllFSSaveWaiters(err)
 		return err

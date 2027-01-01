@@ -16,6 +16,7 @@ package boot
 
 import (
 	stdcontext "context"
+	"errors"
 	"fmt"
 	"path"
 
@@ -30,8 +31,11 @@ import (
 	"gvisor.dev/gvisor/pkg/sentry/vfs"
 )
 
+var errHiveCheckpoint = errors.New("cannot checkpoint a Hive worker; use CommitHive for its selected memory and files")
+
 // HiveWorker is the supervisor's binding to one PostgreSQL worker. Its file
 // and memory methods may run concurrently and must not reenter the kernel.
+// They must honor a worker deadline since Pause waits for in-flight I/O.
 type HiveWorker interface {
 	csf.Files
 	FileModes() (map[string]string, error)
@@ -98,8 +102,8 @@ func (h *hiveState) initMemory(ctx context.Context, m *mm.MemoryManager) error {
 
 // CommitHive publishes one revision of the root init task's selected memory
 // and files. The caller must serialize it with Run, Destroy and external
-// changes to the task. Pause waits synchronously for in-flight task I/O,
-// which is bounded by the worker's lifetime. ctx governs capture and commit.
+// changes to the task. Pause waits synchronously for in-flight task I/O.
+// The worker deadline bounds task SQL. ctx governs capture and commit.
 func (l *Loader) CommitHive(ctx stdcontext.Context, ref, parent string) (string, error) {
 	l.saveMu.Lock()
 	defer l.saveMu.Unlock()

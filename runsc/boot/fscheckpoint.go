@@ -81,7 +81,7 @@ func (l *Loader) FSSave() error {
 	args.FilePayload.Files = fd.ReleaseToFiles(fsSaveFDs, "fs-checkpoint")
 	defer args.FilePayload.Close()
 	args.UseCheckpointGofer = useCheckpointGofer
-	opts, err := convertToKernelFSSaveOpts(&args)
+	opts, err := l.convertToKernelFSSaveOpts(&args)
 	if err != nil {
 		l.k.SignalAllFSSaveWaiters(err)
 		return err
@@ -89,7 +89,14 @@ func (l *Loader) FSSave() error {
 	return l.k.FSSave(context.Background(), &opts)
 }
 
-func convertToKernelFSSaveOpts(args *sentryapi.FSSaveArgs) (kernel.FSSaveOpts, error) {
+// +checklocksexclude:l.mu
+func (l *Loader) convertToKernelFSSaveOpts(args *sentryapi.FSSaveArgs) (kernel.FSSaveOpts, error) {
+	l.mu.Lock()
+	hasHive := l.hive != nil
+	l.mu.Unlock()
+	if hasHive {
+		return kernel.FSSaveOpts{}, errHiveCheckpoint
+	}
 	bundles := args.Paths
 	if len(bundles) == 0 {
 		bundles = []fscheckpoint.Bundle{{}}

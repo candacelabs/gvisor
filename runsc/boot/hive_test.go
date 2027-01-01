@@ -228,8 +228,15 @@ var _ = ginkgo.It("branches an anonymous mapping and its workspace across fresh 
 		}
 		wait("R")
 		if branch == "p" {
-			gomega.Expect(l.saveWithOpts(&state.SaveOpts{}, &controlapi.SaveRestoreExecOpts{})).To(
-				gomega.MatchError(gomega.ContainSubstring("cannot checkpoint a Hive worker")))
+			gomega.Expect(l.saveWithOpts(&state.SaveOpts{}, &controlapi.SaveRestoreExecOpts{})).To(gomega.MatchError(errHiveCheckpoint))
+			var save sentryapi.FSSaveArgs
+			defer save.FilePayload.Close()
+			for range 4 {
+				f, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+				gomega.Expect(err).NotTo(gomega.HaveOccurred())
+				save.Files = append(save.Files, f)
+			}
+			gomega.Expect(l.ctrl.manager.FSSave(&save, nil)).To(gomega.MatchError(errHiveCheckpoint))
 		}
 		if branch == "s" {
 			// The worker already has an open descriptor and has read this byte.

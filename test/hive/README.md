@@ -6,9 +6,18 @@ objects on purpose. Never point them at a live Hive.
 Use PostgreSQL 17 with `pgcrypto` available and sqlc 1.31.1. For an empty test
 database, the reduced table declarations used by sqlc are sufficient. For a
 disposable Hive with the object, ref and tree-index tables already installed,
-skip `schema.sql`. Set and export `HIVE_TEST_DSN` in the environment that runs
-Bazel. The commands below use local Bazel so that the tests can reach the
-database socket. An unset DSN skips the database tests.
+skip `schema.sql`. Set and export `HIVE_TEST_DSN` where the tests run. An unset
+DSN skips the database tests.
+
+Run the loader test inside stock gVisor on amd64. It embeds a trusted ptrace
+Sentry with its test seccomp filter disabled. For a stock systrap sandbox, use
+`--systrap-disable-syscall-patching` and `--signal-unkillable-policy=linux`.
+For a host Unix socket, add `--host-uds=open`, bind the socket directory
+read-only into the outer sandbox and set the DSN to its path there. The test
+Sentry has the supervisor's database access. Keep the socket and DSN out of
+the worker's root and environment.
+
+The following commands use local Bazel in the test environment:
 
 ```sh
 psql "$HIVE_TEST_DSN" -X -v ON_ERROR_STOP=1 -f pkg/hive/schema.sql
@@ -17,12 +26,6 @@ psql "$HIVE_TEST_DSN" -X -v ON_ERROR_STOP=1 -f pkg/hive/worker.sql
 make test DOCKER_BUILD=false TARGETS='//test/hive:hive_test //runsc/boot:boot_test //pkg/sentry/mm/hivemem:hivemem_test' \
   OPTIONS='--test_env=HIVE_TEST_DSN --test_strategy=standalone --nocache_test_results --test_output=all'
 ```
-
-The loader test runs a trusted in-process Sentry with its test seccomp filter
-disabled. Run it inside stock gVisor for isolation. Only the supervisor needs
-the socket and DSN. Keep both out of the worker's root and environment.
-The test Sentry has the supervisor's database access. Use a disposable
-database dedicated to the test.
 
 ## Worker lifetime
 

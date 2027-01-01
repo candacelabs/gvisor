@@ -162,7 +162,6 @@ func (mm *MemoryManager) MMap(ctx context.Context, opts memmap.MMapOpts) (hostar
 		fallthrough
 
 	case opts.MLockMode == memmap.MLockEager && !privateSource:
-		// Private page sources defer reads unless explicitly populated.
 		mm.populateVMAAndUnlock(ctx, vseg, ar, opts.PlatformEffect)
 
 	case opts.Mappable == nil && length <= hostarch.Addr(hostarch.HugePageSize):

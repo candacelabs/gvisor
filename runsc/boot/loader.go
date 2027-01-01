@@ -1440,7 +1440,7 @@ func (l *Loader) hostFSAccessForSave() (filter.HostFSAccess, error) {
 	hasHive := l.hive != nil
 	l.mu.Unlock()
 	if hasHive {
-		return filter.HostFSNone, fmt.Errorf("cannot checkpoint a Hive worker; use CommitHive for its selected memory and files")
+		return filter.HostFSNone, errHiveCheckpoint
 	}
 	switch state {
 	case started, restoringStarted, restored:

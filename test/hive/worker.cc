@@ -17,6 +17,7 @@
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
+#include <sys/statvfs.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -76,6 +77,10 @@ int main(int argc, char** argv) {
   if (branch == 's') {
     // This worker has CAP_SYS_ADMIN. A remount can retain the workspace
     // restrictions but cannot clear any of them, including inherited noexec.
+    constexpr unsigned long initial = ST_NOSUID | ST_NODEV | ST_NOEXEC;
+    if ((fs.f_flags & initial) != initial) {
+      return 27;
+    }
     constexpr unsigned long flags =
         MS_REMOUNT | MS_NOSUID | MS_NODEV | MS_NOEXEC;
     if (mount(nullptr, "/work", nullptr, flags, nullptr) != 0) {
