@@ -14,3 +14,33 @@
 
 // Package forwardcmd forwards commands to another binary.
 package forwardcmd
+
+import (
+	specs "github.com/opencontainers/runtime-spec/specs-go"
+	"gvisor.dev/gvisor/runsc/config"
+	"gvisor.dev/gvisor/runsc/flag"
+)
+
+// HiveShell describes the trusted nested Hive demo.
+type HiveShell struct {
+	UnsafeNoInnerSeccomp bool
+}
+
+// Name implements subcommands.Command.Name.
+func (*HiveShell) Name() string { return "hive-shell" }
+
+// Synopsis implements subcommands.Command.Synopsis.
+func (*HiveShell) Synopsis() string { return "start the Hive debug shell inside stock gVisor" }
+
+// Usage implements subcommands.Command.Usage.
+func (*HiveShell) Usage() string { return "hive-shell --unsafe-no-inner-seccomp (demo/ only)\n" }
+
+// SetFlags implements subcommands.Command.SetFlags.
+func (h *HiveShell) SetFlags(f *flag.FlagSet) {
+	f.BoolVar(&h.UnsafeNoInnerSeccomp, "unsafe-no-inner-seccomp", false, "allow the trusted nested Sentry to connect to PostgreSQL without its own seccomp filter")
+}
+
+// FetchSpec implements util.SubCommand.FetchSpec.
+func (*HiveShell) FetchSpec(*config.Config, *flag.FlagSet) (string, *specs.Spec, error) {
+	return "", nil, nil
+}

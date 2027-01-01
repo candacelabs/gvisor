@@ -29,6 +29,7 @@ import (
 func Main(sentry *gvisorbinaries.Binary) {
 	cli.Run(sentry, map[util.SubCommand]string{
 		new(sentrycmd.Boot):            "internal use only",
+		new(sentrycmd.HiveShell):       "internal use only",
 		new(forwardcmd.MetricMetadata): "internal use only",
 		new(forwardcmd.Statefile):      "internal use only",
 		new(forwardcmd.Symbolize):      "internal use only",

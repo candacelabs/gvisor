@@ -1,0 +1,17 @@
+#!/bin/bash
+# dis shell runs this in the stock kernel. Only /base and /usr are
+# visible to the nested shell; the database socket stays in /workspace.
+set -euo pipefail
+mkdir -p /base/{dev,sys,proc,usr,work,hive,run,tmp,etc/alternatives}
+for d in bin lib lib64; do ln -s "usr/$d" "/base/$d"; done
+ln -s /usr/bin/gcc /base/etc/alternatives/cc
+ln -s /usr/bin/vim.tiny /base/etc/alternatives/vi
+echo 'root:x:0:0:root:/run:/bin/bash' > /base/etc/passwd
+echo 'root:x:0:' > /base/etc/group
+cp bashrc /base/etc/
+printf '  Stock kernel  %s\n' "$(< /proc/sys/kernel/random/boot_id)"
+./fork/runsc --version
+export HIVE_DASHBOARD=$(<url)
+exec ./fork/runsc --sidecar-release-enforcement-policy=ALWAYS \
+    --platform=ptrace --network=none --directfs=false --gvisor-marker-file \
+    --signal-unkillable-policy=linux hive-shell --unsafe-no-inner-seccomp

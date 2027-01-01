@@ -83,6 +83,7 @@ func commands() (map[util.SubCommand]string, []subcommands.Command) {
 		new(cmd.Features):    helperGroup,
 
 		new(cmd.Debug):        debugGroup,
+		new(cmd.HiveShell):    debugGroup,
 		new(profile.Profile):  debugGroup,
 		new(cmd.Statefile):    debugGroup,
 		new(cmd.Symbolize):    debugGroup,

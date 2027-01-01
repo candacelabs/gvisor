@@ -26,10 +26,41 @@ import (
 	"gvisor.dev/gvisor/pkg/lisafs"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/unet"
+	"gvisor.dev/gvisor/runsc/boot/sentryapi"
 	"gvisor.dev/gvisor/runsc/config"
 	fsgofer "gvisor.dev/gvisor/runsc/gofer/fs"
 	"gvisor.dev/gvisor/runsc/specutils"
 )
+
+// StartHiveShell starts a trusted, nested shell with no control server.
+// It returns the loader, the guest boot ID and a cleanup function.
+func StartHiveShell(conf *config.Config, spec *specs.Spec, worker HiveWorker, pass []sentryapi.FDMapping) (*Loader, string, func(), error) {
+	if !conf.DisableSeccomp || conf.DirectFS || conf.Network != config.NetworkNone || conf.Platform != "ptrace" {
+		return nil, "", nil, fmt.Errorf("Hive shell requires nested ptrace, no networking, no directfs and explicit opt-in to disabling inner seccomp")
+	}
+	if err := fsgofer.OpenProcSelfFD("/proc/self/fd"); err != nil {
+		return nil, "", nil, err
+	}
+	l, stop, err := newEmbeddedLoader("hive", conf, spec, -1, func(args *Args) {
+		args.PassFDs = pass
+	})
+	if err != nil {
+		return nil, "", nil, err
+	}
+	cleanup := func() {
+		l.Destroy()
+		stop()
+	}
+	if err := l.PrepareHive(worker, "/hive"); err != nil {
+		cleanup()
+		return nil, "", nil, err
+	}
+	if err := l.run(); err != nil {
+		cleanup()
+		return nil, "", nil, err
+	}
+	return l, l.k.BootID(), cleanup, nil
+}
 
 // startGofer serves root in this process. It returns the sandbox end of
 // the connection and a function that stops the gofer.

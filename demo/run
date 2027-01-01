@@ -18,7 +18,7 @@ if [[ ! -x $runtime ]]; then
 fi
 if (( $# )); then shift; fi
 if (( $# == 0 )) && [[ $label == hive-fork && -t 0 && -t 1 ]]; then
-    exec bash shell
+    exec bash shell "$fork"
 fi
 if (( $# == 0 )); then
     set -- /bin/bash --noprofile --norc

@@ -17,9 +17,13 @@ package cmd
 import (
 	"context"
 	"os"
+	"os/signal"
+	"runtime"
 	"strings"
+	"syscall"
 
 	"github.com/google/subcommands"
+	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/runsc/cmd/nvproxy"
 	"gvisor.dev/gvisor/runsc/cmd/sentry/forwardcmd"
 	"gvisor.dev/gvisor/runsc/cmd/util"
@@ -34,6 +38,54 @@ func execSentry() subcommands.ExitStatus {
 	err := sentry.Exec(gvisorbinaries.Options{Argv: os.Args, Envv: os.Environ()})
 	// Unreachable unless `sentry.Exec` fails.
 	return util.Errorf("Failed to run %q in sidecar %q: %v", strings.Join(flag.CommandLine.Args(), " "), sentry.Name, err)
+}
+
+// HiveShell forwards the demo to the Sentry.
+type HiveShell struct{ forwardcmd.HiveShell }
+
+// Execute implements subcommands.Command.Execute.
+func (h *HiveShell) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcommands.ExitStatus {
+	if !h.UnsafeNoInnerSeccomp || f.NArg() != 0 {
+		f.Usage()
+		return subcommands.ExitUsageError
+	}
+	// Stock systrap prepares a traced exec for ptrace before the first
+	// instruction. Otherwise it can install a sealed [usertrap] mapping
+	// that the inner ptrace platform cannot unmap in its stub processes.
+	// Detach at exec, before the Sentry starts its own ptrace children.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	// The terminal sends SIGINT to both processes. Only the Sentry
+	// forwards it to the guest's foreground process group.
+	interrupt := make(chan os.Signal, 1)
+	signal.Notify(interrupt, os.Interrupt)
+	defer signal.Stop(interrupt)
+	pid, err := gvisorbinaries.GvisorSentry.ForkExec(gvisorbinaries.Options{
+		Argv: os.Args, Envv: os.Environ(), Files: []uintptr{0, 1, 2},
+		SysProcAttr: &syscall.SysProcAttr{Ptrace: true, Pdeathsig: syscall.SIGKILL},
+	})
+	if err != nil {
+		return util.Errorf("starting nested Sentry: %v", err)
+	}
+	ws := args[1].(*unix.WaitStatus)
+	for {
+		_, err := unix.Wait4(pid, ws, 0, nil)
+		if err == unix.EINTR {
+			continue
+		}
+		if err != nil {
+			return util.Errorf("waiting for nested Sentry: %v", err)
+		}
+		if !ws.Stopped() {
+			return subcommands.ExitSuccess
+		}
+		if ws.StopSignal() != unix.SIGTRAP {
+			return util.Errorf("unexpected nested Sentry stop: %v", ws.StopSignal())
+		}
+		if err := unix.PtraceDetach(pid); err != nil {
+			return util.Errorf("detaching from nested Sentry: %v", err)
+		}
+	}
 }
 
 // MetricMetadata implements subcommands.Command for the "metric-metadata"
