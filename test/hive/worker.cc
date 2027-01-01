@@ -203,8 +203,8 @@ int main(int argc, char** argv) {
         !SameTime(before.st_mtim, after.st_mtim) ||
         !SameTime(before.st_ctim, after.st_ctim) ||
         ftruncate(fd, kPage - 1) != 0 || fstat(fd, &after) ||
-        !TimesChanged(before, after) ||
-        lseek(fd, 0, SEEK_END) != kPage - 1 || write(fd, &branch, 1) != 1) {
+        !TimesChanged(before, after) || lseek(fd, 0, SEEK_END) != kPage - 1 ||
+        write(fd, &branch, 1) != 1) {
       return 11;
     }
     if (open("data", O_WRONLY | O_CREAT | O_EXCL, 0600) != -1 ||
