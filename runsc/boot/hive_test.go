@@ -32,6 +32,7 @@ import (
 	"github.com/opencontainers/runtime-spec/specs-go"
 	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/gvisordetect"
 	"gvisor.dev/gvisor/pkg/hive"
 	"gvisor.dev/gvisor/pkg/sentry/control/controlapi"
@@ -253,6 +254,7 @@ var _ = ginkgo.It("branches an anonymous mapping and its workspace across fresh 
 			// A failed cold read during capture must report the database
 			// error and leave the worker able to fault the page itself.
 			_, err := l.CommitHive(ctx, ref, parent)
+			gomega.Expect(err).To(gomega.MatchError(linuxerr.EFAULT))
 			gomega.Expect(err).To(gomega.MatchError(pgx.ErrNoRows))
 			gomega.Expect(q.Head(ctx, hive.HeadParams{Repository: repo, RefName: ref})).To(gomega.Equal(parent))
 		}
@@ -300,6 +302,8 @@ var _ = ginkgo.It("branches an anonymous mapping and its workspace across fresh 
 			// worker is canceled.
 			const blockedRef = "refs/heads/blocked"
 			gomega.Expect(q.Fork(ctx, hive.ForkParams{Repository: repo, RefName: blockedRef, Revision: parent})).To(gomega.Equal(parent))
+			staged := bytes.Repeat([]byte{'!'}, pageSize)
+			gomega.Expect(w.WriteMemory(ctx, addr, staged)).To(gomega.Succeed())
 			tx, err := pool.Begin(ctx)
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			commitCtx, cancelCommit := context.WithCancel(ctx)
@@ -338,10 +342,17 @@ var _ = ginkgo.It("branches an anonymous mapping and its workspace across fresh 
 			gomega.Eventually(ctx, published).Should(gomega.Receive(&commitErr))
 			if branch == "k" {
 				gomega.Expect(commitErr).To(gomega.MatchError(context.Canceled))
+				gomega.Expect(tx.Rollback(ctx)).To(gomega.Succeed())
 				gomega.Expect(q.Head(ctx, hive.HeadParams{Repository: repo, RefName: blockedRef})).To(gomega.Equal(parent))
 			} else {
 				gomega.Expect(commitErr).To(gomega.MatchError(pgx.ErrNoRows))
 			}
+			var page []byte
+			err = pool.QueryRow(ctx, `SELECT content FROM hive_working_entries
+				WHERE repository = $1 AND worker = $2 AND parent = 'memory'
+				  AND name = lpad(to_hex($3::bigint), 16, '0') FOR UPDATE`, repo, w.ID(), addr).Scan(&page)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(page).To(gomega.Equal(staged))
 			gomega.Expect(l.k.IsPaused()).To(gomega.BeFalse())
 		case "l":
 			// Hold the only connection until the guest reports EIO and exits.

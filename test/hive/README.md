@@ -3,12 +3,15 @@
 Use an isolated PostgreSQL database. The tests modify tree indexes and corrupt
 objects on purpose. Never point them at a live Hive.
 
-Use PostgreSQL 17 with `pgcrypto` available and sqlc 1.31.1. For an empty test
-database, the reduced table declarations used by sqlc are sufficient. For a
+Use a UTF-8 PostgreSQL 17 database with `pgcrypto` available, UTF-8 Git names
+and sqlc 1.31.1. The 255-byte component limit counts UTF-8 bytes. For an empty
+test database, the reduced table declarations used by sqlc are sufficient. For a
 disposable Hive with the object, ref and tree-index tables already installed,
-skip `schema.sql`. Set and export `HIVE_TEST_DSN` where the tests run. An unset
-DSN skips the database tests. Use a dedicated non-superuser login with data
-access to the test tables and views. Provision the schema separately if needed.
+skip `schema.sql`. Use `HIVE_SETUP_DSN` to provision the schema. Export
+`HIVE_TEST_DSN` for a separate non-superuser login. An unset test DSN skips the
+database tests. Grant the test login `SELECT` on the views and `SELECT`,
+`INSERT`, `UPDATE` and `DELETE` on the test tables. Row locks also require
+`UPDATE` on `csf_hive_repositories` and `hive_workers`.
 
 Run the loader test inside stock gVisor on amd64. It embeds a trusted ptrace
 Sentry with its test seccomp filter disabled. For a stock systrap sandbox, use
@@ -22,8 +25,8 @@ the worker's root and environment.
 The following commands use local Bazel in the test environment:
 
 ```sh
-psql "$HIVE_TEST_DSN" -X -v ON_ERROR_STOP=1 -f pkg/hive/schema.sql
-psql "$HIVE_TEST_DSN" -X -v ON_ERROR_STOP=1 -f pkg/hive/worker.sql
+psql "$HIVE_SETUP_DSN" -X -v ON_ERROR_STOP=1 -f pkg/hive/schema.sql
+psql "$HIVE_SETUP_DSN" -X -v ON_ERROR_STOP=1 -f pkg/hive/worker.sql
 (cd pkg/hive && sqlc diff)
 make test DOCKER_BUILD=false TARGETS='//test/hive:hive_test //runsc/boot:boot_test //pkg/sentry/mm/hivemem:hivemem_test' \
   OPTIONS='--test_env=HIVE_TEST_DSN --test_strategy=standalone --nocache_test_results --test_output=all'

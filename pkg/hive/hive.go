@@ -156,11 +156,19 @@ func (w *Worker) Publish(ctx context.Context, ref, parent string, capture func(r
 		}); err != nil {
 			return errors.Join(err, readErr)
 		}
+		// AfterFunc interrupts blocked SQL asynchronously. Check the worker
+		// directly before publishing and before pgx starts COMMIT.
+		if err := w.ctx.Err(); err != nil {
+			return err
+		}
 		var err error
 		revision, err = draft.q.PublishVersion(ctx, PublishVersionParams{
 			Repository: w.opts.Repository, Worker: w.id, RefName: ref, Parent: parent,
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		return w.ctx.Err()
 	})
 	if err != nil {
 		if errors.Is(err, context.Canceled) && w.ctx.Err() != nil {

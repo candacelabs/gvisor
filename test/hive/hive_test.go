@@ -53,6 +53,24 @@ func connect(ctx context.Context, dsn string) *pgx.Conn {
 	return conn
 }
 
+// cancelOnPublish ends the worker's lifetime when PostgreSQL has executed
+// PublishVersion, while the ref update is still uncommitted.
+type cancelOnPublish struct {
+	cancel     context.CancelFunc
+	publishing bool
+}
+
+func (t *cancelOnPublish) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	t.publishing = strings.HasPrefix(data.SQL, "-- name: PublishVersion ")
+	return ctx
+}
+
+func (t *cancelOnPublish) TraceQueryEnd(_ context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
+	if t.publishing && data.Err == nil {
+		t.cancel()
+	}
+}
+
 // commitWhenBlocked runs op on another connection and commits tx only after
 // PostgreSQL confirms that op is waiting for a lock held by tx.
 func commitWhenBlocked(ctx context.Context, tx pgx.Tx, other *pgx.Conn, op func() error) error {
@@ -431,8 +449,10 @@ var _ = ginkgo.Describe("Hive snapshots", func() {
 		tx, err := conn.Begin(ctx)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		defer tx.Rollback(ctx)
-		_, err = tx.Exec(ctx, `UPDATE csf_hive_objects SET content = set_byte(content, 0, 0)
-			WHERE repository = $1 AND hash = $2`, repo, srcEntries[0])
+		// Rename "current" without changing the "build" record or tree size.
+		mutated := bytes.Replace(readObject(srcEntries[0], "tree"), []byte("120000 current\x00"), []byte("120000 renamed\x00"), 1)
+		_, err = tx.Exec(ctx, `UPDATE csf_hive_objects SET content = $3
+			WHERE repository = $1 AND hash = $2`, repo, srcEntries[0], mutated)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		_, err = q.ReadVersionFile(ctx, hive.ReadVersionFileParams{Repository: repo, Revision: revision, Name: program})
 		gomega.Expect(err).To(gomega.MatchError(pgx.ErrNoRows))
@@ -615,6 +635,30 @@ var _ = ginkgo.Describe("Hive snapshots", func() {
 		}
 	}, ginkgo.SpecTimeout(dbTimeout))
 
+	ginkgo.It("rolls back a ref update if the worker is canceled before commit", func(ctx ginkgo.SpecContext) {
+		lifetime, cancel := context.WithTimeout(ctx, dbTimeout)
+		defer cancel()
+		cfg, err := pgx.ParseConfig(dsn)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		cfg.Tracer = &cancelOnPublish{cancel: cancel}
+		writer, err := pgx.ConnectConfig(ctx, cfg)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		defer writer.Close(ctx)
+		w, err := hive.New(writer).NewWorker(lifetime, hive.OpenWorkerParams{Repository: repo})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		_, err = w.Publish(ctx, mainRef, "", func(_ func(uint64) ([]byte, error), _ func(uint64, []byte) error) error {
+			return nil
+		})
+		gomega.Expect(err).To(gomega.MatchError(context.Canceled))
+
+		// Wait for PostgreSQL to release the writer's lock before reading
+		// the ref from a second connection.
+		q := hive.New(conn)
+		gomega.Expect(q.LockWorker(ctx, hive.LockWorkerParams{Repository: repo, Worker: w.ID()})).To(gomega.Equal(w.ID()))
+		_, err = q.Head(ctx, hive.HeadParams{Repository: repo, RefName: mainRef})
+		gomega.Expect(err).To(gomega.MatchError(pgx.ErrNoRows))
+	}, ginkgo.SpecTimeout(dbTimeout))
+
 	ginkgo.It("repairs missing paths on republication and rejects conflicting paths", func(ctx ginkgo.SpecContext) {
 		q := hive.New(conn)
 		worker := openWorker(ctx, q, repo, "", 0, stateFile)
@@ -644,6 +688,10 @@ var _ = ginkgo.Describe("Hive snapshots", func() {
 
 	ginkgo.It("does not borrow a page from a concurrent capture of the same worker", func(ctx ginkgo.SpecContext) {
 		other := connect(ctx, dsn)
+		// Publish must request a fresh snapshot after the lock wait even
+		// when this connection defaults to a transaction-wide snapshot.
+		_, err := other.Exec(ctx, "SET default_transaction_isolation = 'repeatable read'")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		lifetime, cancel := context.WithTimeout(ctx, dbTimeout)
 		defer cancel()
 		w, err := hive.New(other).NewWorker(lifetime, hive.OpenWorkerParams{

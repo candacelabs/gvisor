@@ -201,6 +201,7 @@ go_test(
         "//pkg/context",
         "//pkg/control/server",
         "//pkg/cpuid",
+        "//pkg/errors/linuxerr",
         "//pkg/fd",
         "//pkg/fspath",
         "//pkg/gomaxprocs",

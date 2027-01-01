@@ -26,6 +26,15 @@
 #include <cstdlib>
 #include <cstring>
 
+static bool SameTime(const timespec& a, const timespec& b) {
+  return a.tv_sec == b.tv_sec && a.tv_nsec == b.tv_nsec;
+}
+
+static bool TimesChanged(const struct stat& before, const struct stat& after) {
+  return !SameTime(before.st_mtim, after.st_mtim) &&
+         !SameTime(before.st_ctim, after.st_ctim);
+}
+
 // A large request transfers one 64 KiB block. The next call resumes at
 // the returned count; positioned I/O does not move the offset.
 static bool CheckTransfers(int fd) {
@@ -35,8 +44,7 @@ static bool CheckTransfers(int fd) {
   struct stat before, after;
   if (fstat(fd, &before) || write(fd, src, sizeof(src)) != kBlock ||
       lseek(fd, 0, SEEK_CUR) != kBlock || fstat(fd, &after) ||
-      (before.st_mtim.tv_sec == after.st_mtim.tv_sec &&
-       before.st_mtim.tv_nsec == after.st_mtim.tv_nsec)) {
+      !TimesChanged(before, after)) {
     return false;
   }
   return pwrite(fd, "!", 1, kBlock) == 1 && lseek(fd, 0, SEEK_CUR) == kBlock &&
@@ -189,19 +197,24 @@ int main(int argc, char** argv) {
     }
   }
   if (branch == 'l') {
-    struct stat st;
-    if (ftruncate(fd, kPage + 1) == 0 || fstat(fd, &st) != 0 ||
-        st.st_size != kPage || ftruncate(fd, kPage - 1) != 0 ||
+    struct stat before, after;
+    if (fstat(fd, &before) || ftruncate(fd, kPage + 1) == 0 ||
+        fstat(fd, &after) || after.st_size != kPage ||
+        !SameTime(before.st_mtim, after.st_mtim) ||
+        !SameTime(before.st_ctim, after.st_ctim) ||
+        ftruncate(fd, kPage - 1) != 0 || fstat(fd, &after) ||
+        !TimesChanged(before, after) ||
         lseek(fd, 0, SEEK_END) != kPage - 1 || write(fd, &branch, 1) != 1) {
       return 11;
     }
     if (open("data", O_WRONLY | O_CREAT | O_EXCL, 0600) != -1 ||
-        errno != EEXIST) {
+        errno != EEXIST || fstat(fd, &before)) {
       return 21;
     }
     int truncated = open("data", O_WRONLY | O_CREAT | O_TRUNC, 0600);
     file[kPage - 1] = branch;
-    if (truncated < 0 || fstat(fd, &st) != 0 || st.st_size != 0 ||
+    if (truncated < 0 || fstat(fd, &after) || after.st_size != 0 ||
+        !TimesChanged(before, after) ||
         write(truncated, file, kPage) != kPage || close(truncated) != 0) {
       return 22;
     }
