@@ -62,6 +62,7 @@ class LintTest(unittest.TestCase):
         self.bin / "bazel",
         f'echo "$*" >> "{self.bazel_log}"\n'
         'case " $* " in\n'
+        '  *" run //tools/checkstyle "*) exit "${CHECKSTYLE_STATUS:-0}" ;;\n'
         f'  *" info "*) echo "{self.execroot}" ;;\n'
         '  *" cquery "*)\n'
         '    case "$*" in\n'
@@ -143,6 +144,14 @@ class LintTest(unittest.TestCase):
     result = self.lint("goimports")
     self.assert_failed(result, "goimports")
     self.assertIn("bazel-build-failed", result.stderr)
+
+  def test_default_checkstyle_failure(self) -> None:
+    (self.cache / f"codespell-{self.versions['CODESPELL']}").mkdir()
+    self.tool(self.bin / "python3", "exit 0")
+    self.env["CHECKSTYLE_STATUS"] = "1"
+    result = self.lint()
+    self.assert_failed(result, "checkstyle")
+    self.assertIn("PASS  buildifier", result.stderr)
 
   def test_diagnostics_and_continuation(self) -> None:
     self.tool(

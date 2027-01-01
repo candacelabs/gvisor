@@ -1,0 +1,30 @@
+{
+  "Tests": 738,
+  "Generated": 6,
+  "Bodyless": 271,
+  "Source": {
+    "Files": 2076,
+    "Functions": 6392,
+    "Methods": 16177,
+    "Exported": 13606,
+    "Documented": 12981,
+    "BPFNames": 12
+  },
+  "BPF": {
+    "Files": 7,
+    "Functions": 38,
+    "Methods": 33,
+    "Exported": 43,
+    "Documented": 43,
+    "BPFNames": 0
+  },
+  "Exceptions": {
+    "BPF pkg/sentry/syscalls/linux/sys_ebpf.go:Bpf": 1,
+    "underscore pkg/abi/linux/ioctl.go:IOC_NR": 1,
+    "underscore pkg/abi/linux/ioctl.go:IOC_SIZE": 1,
+    "underscore pkg/ring0/pagetables/pagetables_aarch64.go:*PageTables.TTBR0_EL1": 1,
+    "underscore pkg/ring0/pagetables/pagetables_aarch64.go:*PageTables.TTBR1_EL1": 1,
+    "underscore pkg/seccomp/victim/seccomp_test_victim_amd64.go:arch_syscalls": 1,
+    "underscore pkg/seccomp/victim/seccomp_test_victim_arm64.go:arch_syscalls": 1
+  }
+}
