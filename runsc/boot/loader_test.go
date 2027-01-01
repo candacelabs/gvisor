@@ -34,13 +34,11 @@ import (
 	"golang.org/x/sys/unix"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
-	"gvisor.dev/gvisor/pkg/cleanup"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/control/server"
 	"gvisor.dev/gvisor/pkg/cpuid"
 	"gvisor.dev/gvisor/pkg/fd"
 	"gvisor.dev/gvisor/pkg/fspath"
-	"gvisor.dev/gvisor/pkg/lisafs"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/control"
 	"gvisor.dev/gvisor/pkg/sentry/control/controlapi"
@@ -110,46 +108,6 @@ func testSpec() *specs.Spec {
 	}
 }
 
-// startGofer starts a new gofer routine serving 'root' path. It returns the
-// sandbox side of the connection, and a function that when called will stop the
-// gofer.
-func startGofer(root string, conf *config.Config) (int, func(), error) {
-	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
-	if err != nil {
-		return 0, nil, err
-	}
-	sandboxEnd, goferEnd := fds[0], fds[1]
-
-	socket, err := unet.NewSocket(goferEnd)
-	if err != nil {
-		unix.Close(sandboxEnd)
-		unix.Close(goferEnd)
-		return 0, nil, fmt.Errorf("error creating server on FD %d: %v", goferEnd, err)
-	}
-	server := lisafs.NewServer()
-	connImpl := fsgofer.NewConnectionImpl(&fsgofer.Config{
-		HostUDS:            conf.GetHostUDS(),
-		HostFifo:           conf.HostFifo,
-		DonateMountPointFD: conf.DirectFS,
-	})
-	c, err := server.CreateConnection(socket, root, fsgofer.ConnectionOpts(true), connImpl)
-	if err != nil {
-		return 0, nil, err
-	}
-	server.StartConnection(c)
-	// Closing the gofer socket will stop the gofer and exit goroutine above.
-	cleanup := func() {
-		// The gofer closes the socket itself once the sandbox releases its
-		// end, which makes Close return EBADF.
-		if err := socket.Close(); err != nil && err != unix.EBADF {
-			log.Warningf("Error closing gofer socket: %v", err)
-		}
-		server.Wait()
-		server.Destroy()
-	}
-	return sandboxEnd, cleanup, nil
-}
-
 // createLoader creates a Loader for spec. The root and each bind mount of
 // spec get a gofer.
 func createLoader(conf *config.Config, spec *specs.Spec) (*Loader, func(), error) {
@@ -159,71 +117,7 @@ func createLoader(conf *config.Config, spec *specs.Spec) (*Loader, func(), error
 // createLoaderWithArgs is `createLoader`, with `setArgs` applied to the
 // arguments of the Loader.
 func createLoaderWithArgs(conf *config.Config, spec *specs.Spec, setArgs func(*Args)) (*Loader, func(), error) {
-	sock := fmt.Sprintf("\x00loader-test.%010d", rand.Int())
-	fd, err := server.CreateSocket(sock)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to create socket: %w", err)
-	}
-	var (
-		goferFDs   []int
-		mountConfs []specutils.GoferMountConf
-		cu         cleanup.Cleanup
-		errCu      cleanup.Cleanup
-	)
-	defer cu.Clean()
-	defer errCu.Clean()
-	errCu.Add(func() { unix.Close(fd) })
-	goferRoots := []string{spec.Root.Path}
-	for _, m := range spec.Mounts {
-		if specutils.HasMountConfig(m) {
-			goferRoots = append(goferRoots, m.Source)
-		}
-	}
-	for _, goferRoot := range goferRoots {
-		sandEnd, stopGofer, err := startGofer(goferRoot, conf)
-		if err != nil {
-			return nil, nil, fmt.Errorf("failed to start gofer for %q: %w", goferRoot, err)
-		}
-		cu.Add(stopGofer)
-		errCu.Add(func() { unix.Close(sandEnd) })
-		goferFDs = append(goferFDs, sandEnd)
-		mountConfs = append(mountConfs, specutils.GoferMountConf{Lower: specutils.Lisafs, Upper: specutils.NoOverlay})
-	}
-
-	// Loader takes ownership of stdio.
-	var stdio []int
-	for _, f := range []*os.File{os.Stdin, os.Stdout, os.Stderr} {
-		fd := int(f.Fd())
-		newFd, err := unix.Dup(fd)
-		if err != nil {
-			return nil, nil, fmt.Errorf("failed to dup FD %d: %w", fd, err)
-		}
-		errCu.Add(func() { unix.Close(newFd) })
-		stdio = append(stdio, newFd)
-	}
-
-	args := Args{
-		ID:               "foo",
-		Spec:             spec,
-		Conf:             conf,
-		ControllerFD:     fd,
-		GoferFDs:         goferFDs,
-		DevGoferFD:       -1,
-		StdioFDs:         stdio,
-		GoferMountConfs:  mountConfs,
-		PodInitConfigFD:  -1,
-		ExecFD:           -1,
-		ProcSelfFD:       procSelfFD,
-		RootfsUpperTarFD: -1,
-		CPUDMALatencyFD:  -1,
-	}
-	setArgs(&args)
-	errCu.Release()
-	l, err := New(args)
-	if err != nil {
-		return nil, nil, fmt.Errorf("boot.New: %w", err)
-	}
-	return l, cu.Release(), nil
+	return newEmbeddedLoader("foo", conf, spec, procSelfFD, setArgs)
 }
 
 // TestRun runs a simple application in a sandbox and checks that it succeeds.
