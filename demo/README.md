@@ -5,10 +5,29 @@ a PostgreSQL-backed userspace kernel built on gVisor. Can an agent save its
 state while it waits for a model response so a new worker can pick up where
 it left off?
 
+## Why
+
+The long-term goal is to **constrain and formally verify the decision and
+action space of an LLM-driven robot**. Within those limits, we want to use
+**LLM-driven reinforcement learning (RL)** to safely improve both the
+robot's **policy** (which action it chooses) and **control** (how it
+executes that action).
+
+For each robot state, we want to specify which decisions and actuator
+commands are allowed. We aim to prove that every allowed transition
+preserves the safety properties of the robot model and that the kernel
+enforces those limits as the policy and controller change.
+
+Saving the agent and simulator state together in PostgreSQL would let us
+branch from the same decision point and compare the outcomes of different
+actions in simulation before trying them on hardware.
+
+## Run the demo
+
 The demo measures how long it takes to commit selected memory pages and
 read them in a fresh kernel. The notebook estimates how much of the commit
-time could overlap with the wait. The demo does not run an agent loop or
-call a model.
+time could overlap with the wait. The agent loop, robot safety proofs and
+RL training are future work.
 
 From the repository root:
 
