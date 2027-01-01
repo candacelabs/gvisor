@@ -53,28 +53,31 @@ func connect(ctx context.Context, dsn string) *pgx.Conn {
 	return conn
 }
 
-// cancelOnPublish cancels the worker after PublishVersion finishes. Track
-// attempts because pgx can reject a canceled query before sending it.
+// cancelOnPublish cancels the worker when PublishVersion returns a new
+// ref target. Track attempts separately because pgx can reject a canceled
+// query before sending it.
 type cancelOnPublish struct {
-	cancel         context.CancelFunc
-	publishStarted bool
-	commitStarted  bool
+	cancel           context.CancelFunc
+	publishing       bool
+	publishStarted   bool
+	publishSucceeded bool
+	commitStarted    bool
 }
 
 func (t *cancelOnPublish) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	switch {
-	case strings.HasPrefix(data.SQL, "-- name: PublishVersion "):
+	t.publishing = strings.HasPrefix(data.SQL, "-- name: PublishVersion ")
+	if t.publishing {
 		t.publishStarted = true
-	case strings.EqualFold(data.SQL, "commit"):
+	} else if strings.EqualFold(data.SQL, "commit") {
 		t.commitStarted = true
 	}
 	return ctx
 }
 
 func (t *cancelOnPublish) TraceQueryEnd(_ context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
-	if t.publishStarted && t.cancel != nil && data.Err == nil {
+	if t.publishing && data.Err == nil && data.CommandTag.RowsAffected() == 1 {
+		t.publishSucceeded = true
 		t.cancel()
-		t.cancel = nil
 	}
 }
 
@@ -665,6 +668,7 @@ var _ = ginkgo.Describe("Hive snapshots", func() {
 		q := hive.New(conn)
 		gomega.Expect(q.LockWorker(ctx, hive.LockWorkerParams{Repository: repo, Worker: w.ID()})).To(gomega.Equal(w.ID()))
 		gomega.Expect(trace.publishStarted).To(gomega.Equal(afterPublish))
+		gomega.Expect(trace.publishSucceeded).To(gomega.Equal(afterPublish))
 		gomega.Expect(trace.commitStarted).To(gomega.BeFalse())
 		gomega.Expect(err).To(gomega.MatchError(context.Canceled))
 		_, err = q.Head(ctx, hive.HeadParams{Repository: repo, RefName: mainRef})
