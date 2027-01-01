@@ -50,6 +50,10 @@ WHERE repository = sqlc.arg(repository) AND revision = sqlc.arg(revision)
   AND parent = 'memory' AND kind = 'regular' AND name = lpad(to_hex(sqlc.arg(address)::bigint), 16, '0')
   AND sqlc.arg(address) >= 0 AND sqlc.arg(address) % 4096 = 0 AND octet_length(content) = 4096;
 
+-- name: ClearMemory :exec
+DELETE FROM hive_working_entries
+WHERE repository = sqlc.arg(repository) AND worker = sqlc.arg(worker) AND parent = 'memory';
+
 -- name: WriteMemory :one
 INSERT INTO hive_working_entries (repository, worker, parent, name, content)
 SELECT w.repository, w.worker, 'memory', lpad(to_hex(sqlc.arg(address)::bigint), 16, '0'), sqlc.arg(page)::bytea

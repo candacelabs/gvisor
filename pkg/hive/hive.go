@@ -109,7 +109,7 @@ func (w *Worker) WriteMemory(ctx context.Context, addr uint64, page []byte) erro
 	return err
 }
 
-// Publish captures pages and advances ref from parent in one transaction.
+// Publish captures all selected pages and advances ref from parent in one transaction.
 // An empty parent creates a new ref. capture must use read for faults and
 // write for staging, sequentially, only during the call. Both use the same
 // connection, including when the pool has only one.
@@ -131,6 +131,12 @@ func (w *Worker) Publish(ctx context.Context, ref, parent string, capture func(r
 	err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		draft := *w
 		draft.q, draft.ctx = w.q.WithTx(tx), ctx
+		// Only pages from this capture count toward the complete image.
+		if w.opts.MemoryStart != w.opts.MemoryEnd {
+			if err := draft.q.ClearMemory(ctx, ClearMemoryParams{Repository: w.opts.Repository, Worker: w.id}); err != nil {
+				return err
+			}
+		}
 		if err := capture(draft.ReadMemory, func(addr uint64, page []byte) error {
 			return draft.WriteMemory(ctx, addr, page)
 		}); err != nil {

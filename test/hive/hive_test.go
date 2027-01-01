@@ -530,6 +530,14 @@ var _ = ginkgo.Describe("Hive snapshots", func() {
 		}
 		base, err := q.PublishVersion(ctx, hive.PublishVersionParams{Repository: repo, Worker: w.ID(), RefName: mainRef})
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		// A new ref can succeed even though the first ref already exists.
+		// The previous capture must not supply its missing second page.
+		_, err = w.Publish(ctx, forkRef, "", func(_ func(uint64) ([]byte, error), write func(uint64, []byte) error) error {
+			return write(uint64(pageAddr), edit)
+		})
+		gomega.Expect(err).To(gomega.MatchError(pgx.ErrNoRows))
+		_, err = q.Head(ctx, hive.HeadParams{Repository: repo, RefName: forkRef})
+		gomega.Expect(err).To(gomega.MatchError(pgx.ErrNoRows))
 		for _, last := range [][]byte{edit[:1], edit, nil} {
 			commitCtx, cancelCommit := context.WithCancel(ctx)
 			_, err := w.Publish(commitCtx, mainRef, "", func(_ func(uint64) ([]byte, error), write func(uint64, []byte) error) error {

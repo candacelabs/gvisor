@@ -9,6 +9,21 @@ import (
 	"context"
 )
 
+const clearMemory = `-- name: ClearMemory :exec
+DELETE FROM hive_working_entries
+WHERE repository = $1 AND worker = $2 AND parent = 'memory'
+`
+
+type ClearMemoryParams struct {
+	Repository string
+	Worker     string
+}
+
+func (q *Queries) ClearMemory(ctx context.Context, arg ClearMemoryParams) error {
+	_, err := q.db.Exec(ctx, clearMemory, arg.Repository, arg.Worker)
+	return err
+}
+
 const closeWorker = `-- name: CloseWorker :exec
 DELETE FROM hive_workers WHERE repository = $1 AND worker = $2
 `
