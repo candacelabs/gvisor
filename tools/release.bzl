@@ -30,11 +30,12 @@ SENTRY_SIDECARS = {
     },
 }
 
-# OTHER_SIDECARS maps each sidecar binary target that does not run the Sentry
+# OTHER_SIDECARS maps each sidecar binary target without separate flavors
 # to the filename that runsc expects to find under the `gvisor-bin/` directory
 # next to its own binary.
 OTHER_SIDECARS = {
     "//runsc/checkpointgofer:checkpointgofer_binary": "checkpointgofer",
+    "//runsc/cmd/hiveshell:runsc-hive-shell": "runsc-hive-shell",
     "//runsc/cmd/metricserver:runsc-metric-server": "runsc-metric-server",
     "//runsc/cmd/netgofer:runsc-netgofer": "runsc-netgofer",
     "//runsc/fdparking:fdparking_binary": "runsc-fd-parking",

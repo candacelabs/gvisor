@@ -12,7 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package sentrycmd
+// The runsc-hive-shell sidecar runs the trusted demo's embedded kernel.
+package main
 
 import (
 	"bufio"
@@ -37,11 +38,17 @@ import (
 	pb "gvisor.dev/gvisor/pkg/sentry/seccheck/points/points_go_proto"
 	"gvisor.dev/gvisor/runsc/boot"
 	"gvisor.dev/gvisor/runsc/boot/sentryapi"
+	"gvisor.dev/gvisor/runsc/cli"
 	"gvisor.dev/gvisor/runsc/cmd/sentry/forwardcmd"
 	"gvisor.dev/gvisor/runsc/cmd/util"
 	"gvisor.dev/gvisor/runsc/config"
 	"gvisor.dev/gvisor/runsc/flag"
+	"gvisor.dev/gvisor/runsc/gvisorbinaries"
 )
+
+func main() {
+	cli.Run(&gvisorbinaries.HiveShell, map[util.SubCommand]string{new(HiveShell): "internal use only"}, nil)
+}
 
 // HiveShell runs the demo's nested Sentry under stock gVisor.
 type HiveShell struct{ forwardcmd.HiveShell }
@@ -194,24 +201,27 @@ func runHiveShell(ctx context.Context, conf *config.Config) (linux.WaitStatus, e
 	}
 	defer in.Close()
 	defer send.Close()
+	var pass []sentryapi.FDMapping
+	for i, file := range []*os.File{in, out} {
+		fd, err := unix.Dup(int(file.Fd()))
+		if err != nil {
+			for _, mapping := range pass {
+				unix.Close(mapping.Host)
+			}
+			return 0, err
+		}
+		pass = append(pass, sentryapi.FDMapping{Guest: 8 + i, Host: fd})
+	}
 	tracing, stop := context.WithCancel(lifetime)
-	defer stop()
 	sink := &shellSink{events: make(chan shellEvent, 128), done: tracing.Done()}
 	fields := seccheck.FieldSet{Context: seccheck.MakeFieldMask(seccheck.FieldCtxtThreadGroupID)}
 	seccheck.Global.AppendSink(sink, []seccheck.PointReq{
 		{Pt: seccheck.PointExecve, Fields: fields},
 		{Pt: seccheck.PointExitNotifyParent, Fields: fields},
 	})
-	var pass []sentryapi.FDMapping
-	for i, file := range []*os.File{in, out} {
-		fd, err := unix.Dup(int(file.Fd()))
-		if err != nil {
-			return 0, err
-		}
-		pass = append(pass, sentryapi.FDMapping{Guest: 8 + i, Host: fd})
-	}
 	l, bootID, cleanup, err := boot.StartHiveShell(conf, spec, w, pass)
 	if err != nil {
+		stop()
 		return 0, err
 	}
 	in.Close()

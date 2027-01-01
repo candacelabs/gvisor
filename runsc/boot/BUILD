@@ -14,7 +14,6 @@ go_library(
         "compat_arm64.go",
         "controller.go",
         "debug.go",
-        "embedded.go",
         "events.go",
         "fdparking.go",
         "fscheckpoint.go",
@@ -59,7 +58,6 @@ go_library(
         "//pkg/fspath",
         "//pkg/gomaxprocs",
         "//pkg/hostarch",
-        "//pkg/lisafs",
         "//pkg/log",
         "//pkg/memutil",
         "//pkg/metric",
@@ -165,7 +163,6 @@ go_library(
         "//runsc/boot/procfs",
         "//runsc/boot/sentryapi",
         "//runsc/config",
-        "//runsc/gofer/fs",
         "//runsc/profile",
         "//runsc/specutils",
         "//runsc/specutils/seccomp",
@@ -174,6 +171,29 @@ go_library(
         "@com_github_moby_sys_capability//:go_default_library",
         "@com_github_opencontainers_runtime_spec//specs-go:go_default_library",
         "@org_golang_google_protobuf//proto:go_default_library",
+        "@org_golang_x_sys//unix:go_default_library",
+    ],
+)
+
+# Only trusted embedded kernels run their own gofers. Keep gofer code out
+# of the regular OCI Sentry.
+go_library(
+    name = "embedded",
+    srcs = ["embedded.go"],
+    embed = [":boot"],
+    stateify = False,
+    visibility = ["//runsc/cmd/hiveshell:__pkg__"],
+    deps = [
+        "//pkg/cleanup",
+        "//pkg/control/server",
+        "//pkg/lisafs",
+        "//pkg/log",
+        "//pkg/unet",
+        "//runsc/boot/sentryapi",
+        "//runsc/config",
+        "//runsc/gofer/fs",
+        "//runsc/specutils",
+        "@com_github_opencontainers_runtime_spec//specs-go:go_default_library",
         "@org_golang_x_sys//unix:go_default_library",
     ],
 )
@@ -197,7 +217,7 @@ go_test(
         "vfs_test.go",
     ],
     data = ["//test/hive:worker_static"],
-    embed = [":boot"],
+    embed = [":embedded"],
     deps = [
         "//pkg/abi/linux",
         "//pkg/atomicbitops",

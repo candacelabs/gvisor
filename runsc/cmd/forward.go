@@ -20,7 +20,6 @@ import (
 	"os/signal"
 	"runtime"
 	"strings"
-	"syscall"
 
 	"github.com/google/subcommands"
 	"golang.org/x/sys/unix"
@@ -60,9 +59,9 @@ func (h *HiveShell) Execute(_ context.Context, f *flag.FlagSet, args ...any) sub
 	interrupt := make(chan os.Signal, 1)
 	signal.Notify(interrupt, os.Interrupt)
 	defer signal.Stop(interrupt)
-	pid, err := gvisorbinaries.GvisorSentry.ForkExec(gvisorbinaries.Options{
+	pid, err := gvisorbinaries.HiveShell.ForkExec(gvisorbinaries.Options{
 		Argv: os.Args, Envv: os.Environ(), Files: []uintptr{0, 1, 2},
-		SysProcAttr: &syscall.SysProcAttr{Ptrace: true, Pdeathsig: syscall.SIGKILL},
+		SysProcAttr: &unix.SysProcAttr{Ptrace: true, Pdeathsig: unix.SIGKILL},
 	})
 	if err != nil {
 		return util.Errorf("starting nested Sentry: %v", err)

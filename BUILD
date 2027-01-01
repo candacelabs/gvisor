@@ -271,6 +271,7 @@ filegroup(
         "go.sum",
         "//runsc:go_export_sources",
         "//runsc/checkpointgofer:go_export_sources",
+        "//runsc/cmd/hiveshell:go_export_sources",
         "//runsc/cmd/metricserver:go_export_sources",
         "//runsc/cmd/netgofer:go_export_sources",
         "//runsc/cmd/sentry:go_export_sources",
