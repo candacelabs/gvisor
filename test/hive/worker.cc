@@ -26,6 +26,25 @@
 #include <cstdlib>
 #include <cstring>
 
+// A large request transfers one 64 KiB block. The next call resumes at
+// the returned count; positioned I/O does not move the offset.
+static bool CheckTransfers(int fd) {
+  constexpr int kBlock = 64 * 1024;
+  char src[kBlock + 1], dst[kBlock + 1];
+  memset(src, 't', sizeof(src));
+  struct stat before, after;
+  if (fstat(fd, &before) || write(fd, src, sizeof(src)) != kBlock ||
+      lseek(fd, 0, SEEK_CUR) != kBlock || fstat(fd, &after) ||
+      (before.st_mtim.tv_sec == after.st_mtim.tv_sec &&
+       before.st_mtim.tv_nsec == after.st_mtim.tv_nsec)) {
+    return false;
+  }
+  return pwrite(fd, "!", 1, kBlock) == 1 && lseek(fd, 0, SEEK_CUR) == kBlock &&
+         lseek(fd, 0, SEEK_SET) == 0 && read(fd, dst, sizeof(dst)) == kBlock &&
+         memcmp(src, dst, kBlock) == 0 && pread(fd, dst, 1, 0) == 1 &&
+         dst[0] == 't' && read(fd, dst, 1) == 1 && dst[0] == '!';
+}
+
 // The first worker creates anonymous memory. Each successor starts with the
 // same address mapped by the Sentry before the worker's first instruction.
 int main(int argc, char** argv) {
@@ -102,6 +121,12 @@ int main(int argc, char** argv) {
       (tool.st_mode & 0777) != 0700 || read(link, bytes, 2) != 2 ||
       bytes[0] != 0 || bytes[1] != 0xff || close(link) != 0) {
     return 19;
+  }
+  if (branch == 's') {
+    int large = open("bin/tool", O_RDWR);
+    if (large < 0 || !CheckTransfers(large) || close(large) != 0) {
+      return 28;
+    }
   }
   int fd = open("data", O_RDWR);
   if (fd != 3) {

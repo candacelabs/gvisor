@@ -17,9 +17,11 @@ package boot
 import (
 	"bytes"
 	"context"
+	"debug/elf"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -30,6 +32,7 @@ import (
 	"github.com/opencontainers/runtime-spec/specs-go"
 	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/gvisordetect"
 	"gvisor.dev/gvisor/pkg/hive"
 	"gvisor.dev/gvisor/pkg/sentry/control/controlapi"
 	"gvisor.dev/gvisor/pkg/sentry/state"
@@ -72,12 +75,17 @@ var _ = ginkgo.It("branches an anonymous mapping and its workspace across fresh 
 		addr     = 0x40000000
 		pageSize = 4096
 	)
-	if os.Getpagesize() != pageSize {
-		ginkgo.Skip("Hive workers require 4 KiB host pages")
+	if runtime.GOARCH != "amd64" || os.Getpagesize() != pageSize {
+		ginkgo.Skip("nested Hive workers require amd64 with 4 KiB host pages")
 	}
 	dsn := os.Getenv("HIVE_TEST_DSN")
 	if dsn == "" {
 		ginkgo.Skip("HIVE_TEST_DSN must point to a disposable PostgreSQL database with the Hive schema")
+	}
+	nested, err := gvisordetect.RunningInGVisor()
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	if !nested {
+		ginkgo.Skip("run the embedded Sentry under stock gVisor with --gvisor-marker-file")
 	}
 	pool, err := pgxpool.New(ctx, dsn)
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
@@ -132,8 +140,17 @@ var _ = ginkgo.It("branches an anonymous mapping and its workspace across fresh 
 			opts.Executables = []string{"bin/tool", "script"}
 			opts.Symlinks = []string{"tool"}
 		}
-		if branch == "x" {
+		switch branch {
+		case "s":
+			opts.MaxFileSize = 65537
+		case "x":
 			opts.MemoryEnd += pageSize
+		case "collision":
+			exe, err := elf.Open(worker)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			opts.MemoryStart = int64(exe.Entry) &^ (pageSize - 1)
+			opts.MemoryEnd = opts.MemoryStart + pageSize
+			gomega.Expect(exe.Close()).To(gomega.Succeed())
 		}
 		lifetime, cancel := context.WithTimeout(ctx, hiveSpecTimeout)
 		defer cancel()
@@ -184,6 +201,11 @@ var _ = ginkgo.It("branches an anonymous mapping and its workspace across fresh 
 		defer cleanup()
 		defer l.Destroy()
 		gomega.Expect(l.PrepareHive(w, "/work")).To(gomega.Succeed())
+		if branch == "collision" {
+			gomega.Expect(l.run()).To(gomega.MatchError(gomega.ContainSubstring("file exists")))
+			gomega.Expect(l.k.RootPIDNamespace().TaskWithID(1)).To(gomega.BeNil())
+			return ""
+		}
 		if branch == "p" {
 			gomega.Expect(l.ctrl.manager.Restore(&sentryapi.RestoreOpts{}, nil)).To(
 				gomega.MatchError(gomega.ContainSubstring("cannot restore a checkpoint into a Hive worker")))
@@ -265,9 +287,10 @@ var _ = ginkgo.It("branches an anonymous mapping and its workspace across fresh 
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		ginkgo.GinkgoWriter.Printf("worker %s: revision %s\n", branch, revision)
 		switch branch {
-		case "b":
+		case "b", "k":
 			// Publish to a second ref while a transaction deletes it. The
-			// publication must wait for the row and then lose its compare-and-swap.
+			// publication must wait for the row until the ref changes or the
+			// worker is canceled.
 			const blockedRef = "refs/heads/blocked"
 			gomega.Expect(q.Fork(ctx, hive.ForkParams{Repository: repo, RefName: blockedRef, Revision: parent})).To(gomega.Equal(parent))
 			tx, err := pool.Begin(ctx)
@@ -299,10 +322,19 @@ var _ = ginkgo.It("branches an anonymous mapping and its workspace across fresh 
 			gomega.Expect(l.k.IsPaused()).To(gomega.BeTrue())
 			gomega.Expect(send.WriteString("2")).To(gomega.Equal(1))
 			gomega.Expect(exit).NotTo(gomega.Receive(), "worker exited while publication was blocked")
-			gomega.Expect(tx.Commit(ctx)).To(gomega.Succeed())
+			if branch == "k" {
+				cancel()
+			} else {
+				gomega.Expect(tx.Commit(ctx)).To(gomega.Succeed())
+			}
 			var commitErr error
 			gomega.Eventually(ctx, published).Should(gomega.Receive(&commitErr))
-			gomega.Expect(commitErr).To(gomega.MatchError(pgx.ErrNoRows))
+			if branch == "k" {
+				gomega.Expect(commitErr).To(gomega.MatchError(context.Canceled))
+				gomega.Expect(q.Head(ctx, hive.HeadParams{Repository: repo, RefName: blockedRef})).To(gomega.Equal(parent))
+			} else {
+				gomega.Expect(commitErr).To(gomega.MatchError(pgx.ErrNoRows))
+			}
 			gomega.Expect(l.k.IsPaused()).To(gomega.BeFalse())
 		case "l":
 			// Hold the only connection until the guest reports EIO and exits.
@@ -338,7 +370,9 @@ var _ = ginkgo.It("branches an anonymous mapping and its workspace across fresh 
 		gomega.Expect(q.ReadMemory(ctx, hive.ReadMemoryParams{Repository: repo, Revision: revision, Address: addr + pageSize})).To(gomega.Equal(bytes.Repeat([]byte{'z'}, pageSize)))
 		gomega.Expect(q.ReadVersionFile(ctx, hive.ReadVersionFileParams{Repository: repo, Revision: revision, Name: "data"})).To(gomega.Equal(file))
 	}
+	run("collision", base)
 	run("s", base)
+	run("k", base)
 	run("l", base)
 	run("x", base)
 	run("c", base)

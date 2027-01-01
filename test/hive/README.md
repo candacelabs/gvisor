@@ -7,11 +7,13 @@ Use PostgreSQL 17 with `pgcrypto` available and sqlc 1.31.1. For an empty test
 database, the reduced table declarations used by sqlc are sufficient. For a
 disposable Hive with the object, ref and tree-index tables already installed,
 skip `schema.sql`. Set and export `HIVE_TEST_DSN` where the tests run. An unset
-DSN skips the database tests.
+DSN skips the database tests. Use a dedicated non-superuser login with data
+access to the test tables and views. Provision the schema separately if needed.
 
 Run the loader test inside stock gVisor on amd64. It embeds a trusted ptrace
 Sentry with its test seccomp filter disabled. For a stock systrap sandbox, use
-`--systrap-disable-syscall-patching` and `--signal-unkillable-policy=linux`.
+`--gvisor-marker-file`, `--systrap-disable-syscall-patching` and
+`--signal-unkillable-policy=linux`. The loader test skips without the marker.
 For a host Unix socket, add `--host-uds=open`, bind the socket directory
 read-only into the outer sandbox and set the DSN to its path there. The test
 Sentry has the supervisor's database access. Keep the socket and DSN out of
@@ -51,4 +53,8 @@ make test DOCKER_BUILD=false TARGETS='//test/hive:hive_test //runsc/boot:boot_te
 
 Hive restores selected data into a new process. Registers, threads, descriptors
 and other execution state are outside the image. The loader rejects ordinary
-checkpoint and restore for Hive workers.
+checkpoints, including filesystem-only saves, and restore for Hive workers.
+
+Each cold page read checks the pinned memory tree and the requested blob.
+The flat tree has one entry per page. Reading all N pages cold scans N²
+entries. Resident pages need no database reads.

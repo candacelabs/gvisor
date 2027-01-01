@@ -205,6 +205,18 @@ type fileInode struct {
 
 	name  string
 	files Files
+	// timeMu serializes updates to the inode's modification and change times.
+	timeMu sync.Mutex
+}
+
+func (i *fileInode) finishWrite(ctx context.Context, err error) error {
+	if err != nil {
+		return backendError(err)
+	}
+	i.timeMu.Lock()
+	i.TouchCMtime(ctx)
+	i.timeMu.Unlock()
+	return nil
 }
 
 func (i *fileInode) Open(ctx context.Context, rp *vfs.ResolvingPath, d *kernfs.Dentry, opts vfs.OpenOptions) (*vfs.FileDescription, error) {
@@ -213,7 +225,7 @@ func (i *fileInode) Open(ctx context.Context, rp *vfs.ResolvingPath, d *kernfs.D
 	}
 	// Kernfs checks truncation permissions and holds a mount write reference.
 	if opts.Flags&linux.O_TRUNC != 0 {
-		if err := backendError(i.files.Truncate(i.name, 0)); err != nil {
+		if err := i.finishWrite(ctx, i.files.Truncate(i.name, 0)); err != nil {
 			return nil, err
 		}
 	}
@@ -260,7 +272,7 @@ func (i *fileInode) SetStat(ctx context.Context, _ *vfs.Filesystem, creds *auth.
 	if err := vfs.CheckSetStat(ctx, creds, &opts, i.Mode(), nil, i.UID(), i.GID()); err != nil {
 		return err
 	}
-	return backendError(i.files.Truncate(i.name, size))
+	return i.finishWrite(ctx, i.files.Truncate(i.name, size))
 }
 
 type fileDescription struct {
@@ -338,7 +350,7 @@ func (fd *fileDescription) PWrite(ctx context.Context, src usermem.IOSequence, o
 	if n == 0 {
 		return 0, copyErr
 	}
-	if err := backendError(fd.inode.files.WriteAt(fd.inode.name, offset, data[:n])); err != nil {
+	if err := fd.inode.finishWrite(ctx, fd.inode.files.WriteAt(fd.inode.name, offset, data[:n])); err != nil {
 		return 0, err
 	}
 	return int64(n), copyErr

@@ -204,6 +204,7 @@ go_test(
         "//pkg/fd",
         "//pkg/fspath",
         "//pkg/gomaxprocs",
+        "//pkg/gvisordetect",
         "//pkg/hive",
         "//pkg/lisafs",
         "//pkg/log",

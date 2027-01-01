@@ -51,6 +51,8 @@ type hiveState struct {
 
 // PrepareHive binds the root init task to worker before Run. workspace must
 // name an existing directory. The supervisor owns worker until Destroy.
+// Direct PostgreSQL access is supported only in trusted embedded tests
+// under stock gVisor. The normal Sentry filters disallow new connections.
 func (l *Loader) PrepareHive(worker HiveWorker, workspace string) error {
 	if worker == nil || !path.IsAbs(workspace) || path.Clean(workspace) != workspace || workspace == "/" {
 		return fmt.Errorf("invalid Hive worker or workspace %q", workspace)
