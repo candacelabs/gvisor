@@ -1,22 +1,18 @@
-# Try the Hive fork
+# Candace Labs · CSF Hive Kernel
 
-The original `hive-20270101.0` preview opens a plain shell:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/candacelabs/gvisor/bdf22d3a2d51ed91df2d423d526973739defad3d/demo/try | bash
-```
-
-Run as an ordinary user on Linux x86-64 with user namespaces, Bash, `jq`
-and a merged `/usr`. The [launcher](try) downloads the release once, checks
-its SHA-256, and opens Bash in the fork. Try `cc hello.c && ./a.out` with
-GCC installed. Exit with Ctrl-D. Run the launcher again to return to your
-edits for this release. Without a terminal it uses GCC to run `hello.c`.
-In scripts, enable `pipefail` to catch a failed launcher download.
+The [Linux x86-64 preview](https://github.com/candacelabs/gvisor/releases/tag/hive-20270101.1)
+includes a one-command launcher, `dis`, the fork and a stock gVisor release
+for comparison. See [Setup](#setup) for Docker requirements.
 
 ## Candace Labs debug shell
 
-Run `./demo/run` in a terminal from the [checkout](#setup) or the new demo
-archive. The first launch pulls PostgreSQL 17 and Grafana with Docker Compose.
+Run `./demo/run` in a terminal from the extracted `hive-demo` directory or
+a [built checkout](#setup). Docker starts a `dis` devcontainer under its
+registered stock `runsc`. Inside it, the fork's `runsc hive-shell` starts
+a second gVisor kernel. Check the two versions and boot IDs at startup.
+The first launch builds a Debian image with Bash, GCC and `vi`.
+
+Docker Compose runs PostgreSQL 17 and Grafana outside `dis`.
 Open the printed `http://127.0.0.1:…/d/hive-io` link on the same machine.
 Sign in as `admin` with the password from the file shown at startup. Read
 that file in a second **host** terminal. The guest has no database credentials.
@@ -51,8 +47,10 @@ can lose unpublished changes.
 The containers stop on exit. The Docker volume retains revisions and
 metrics. Keep `${XDG_STATE_HOME:-$HOME/.local/state}/csf-hive` private;
 it contains the generated credentials. Use trusted test inputs only.
-The embedded ptrace Sentry runs with its seccomp filter disabled inside
-stock rootless gVisor. Guest networking is disabled.
+The `hive-shell` sidecar runs the embedded ptrace Sentry with its own
+seccomp filter disabled. The stock outer kernel provides isolation.
+Guest networking is disabled. The ordinary OCI Sentry runs separately
+and keeps its normal restrictions.
 
 ## Experiment
 
@@ -130,24 +128,30 @@ timings exclude kernel startup and teardown.
 
 ## Setup
 
-Use Linux amd64 with 4 KiB pages, user namespaces, Bash 5, jq and a merged
-`/usr`. The debug shell needs local Docker with Compose v2.23.1 or newer,
-OpenSSL, `flock` and GNU tar. The packaged demo includes stock gVisor.
-From a checkout, put stock `runsc` on `PATH`. Install GCC for the examples
-and static libc for `compare`. The `compare` and `stack` commands
+Use a non-root account on Linux amd64 with 4 KiB pages, Bash 5, `jq`,
+OpenSSL, `flock` and GNU tar. The debug shell needs a local Docker Engine
+with Compose v2.23.1 or newer, OCI annotation support and stock `runsc`
+registered as a runtime. We tested `release-20261230.0`. Check the
+registration with `docker info --format '{{json .Runtimes}}'`. The demo
+leaves the Docker configuration and installed runtime untouched.
+
+The standalone modes need user namespaces and a merged `/usr`. Install
+GCC for the standalone C examples and static libc for `compare`. From
+a checkout, put stock `runsc` on `PATH`. The `compare` and `stack` commands
 each start and remove a private PostgreSQL 17 cluster under the user's state
 directory. Install `pgcrypto` and set `PG_BIN` to the PostgreSQL binary
 directory if needed.
 
-For a source checkout build once from the repository root:
+For a source checkout install [dis with runtime and OCI annotation support](https://github.com/candacelabs/dis/tree/02a545c63b9d7959ca141d60a54d7b326c529363)
+on `PATH` or at `demo/dis`. Build the fork once from the repository root:
 
 ```sh
 make build DOCKER_BUILD=false TARGETS='//:release //runsc/boot:boot_test'
 ```
 
-The launcher uses `bazel-bin/release` and the Bazel boot test by default. A
-packaged demo can supply the complete `demo/fork/` release and `demo/boot_test`
-instead. The SQL stack example requires no gVisor build.
+The checkout uses the complete `bazel-bin/release` fileset. The archive
+has this fileset in `demo/fork/`. Only `compare` uses `demo/boot_test`.
+The SQL stack example requires no gVisor build.
 
 ## A stack in SQL
 

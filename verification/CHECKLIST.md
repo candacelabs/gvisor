@@ -121,7 +121,10 @@ r="$out/runsc"
 - [ ] For a [demo bundle](../demo/README.md#setup), compare its entire `demo/fork`
   and `demo/boot_test` with the matching builds. Run `./demo/run fork hello.c`
   and `./demo/run compare`; expect `hive-fork` and “Every byte verified”.
-- [ ] Run the [curl command](../demo/README.md) twice in a terminal. Edit a
-  file in `/work` on the first run and confirm it persists on the second.
+- [ ] Run the [curl command](../demo/README.md) twice in a terminal. Check
+  `dis` uses Docker's stock `runsc` and the fork has a different boot ID.
+  Compile and run `hello.c`. Check `/work/a.out` and the SQL counters in
+  Grafana. Interrupt `sleep` and check `$?` is 130. Edit a file in `/work`
+  on the first run and confirm it persists on the second.
   Without a terminal, expect `Hello from hive-fork`.
 - [ ] For proof claims run `./verification/check.sh` and state the [limits, poll and FD scope](README.md#boundary).
