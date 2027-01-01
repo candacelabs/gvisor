@@ -1,0 +1,11 @@
+version: "2"
+sql:
+  - engine: "postgresql"
+    schema: ["schema.sql", "worker.sql"]
+    queries: ["queries.sql", "publish.sql"]
+    gen:
+      go:
+        package: "hive"
+        out: "."
+        sql_package: "pgx/v5"
+        omit_unused_structs: true

@@ -827,6 +827,7 @@ use_repo(
     "com_github_hanwen_go_fuse_v2",
     "com_github_ianlancetaylor_demangle",
     "com_github_imdario_mergo",
+    "com_github_jackc_pgx_v5",
     "com_github_josharian_intern",
     "com_github_mailru_easyjson",
     "com_github_mattbaird_jsonpatch",
