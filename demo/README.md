@@ -1,11 +1,14 @@
 # Candace Labs · CSF Hive Kernel
 
-Use the [one-command launcher](https://github.com/candacelabs/gvisor/releases/tag/hive-20270101.2)
-in a Linux x86-64 terminal with Docker, Compose and stock `runsc`
-registered with Docker.
+In a Linux x86-64 terminal with Docker, Compose v2.26.0 or newer and
+stock `runsc` registered with Docker, run:
 
-The launcher downloads the preview once and checks its SHA-256.
-The archive includes `dis`, the fork and a
+```sh
+curl -fsSL https://raw.githubusercontent.com/candacelabs/gvisor/bf7d6a8ed8ea589771fe73fe1da3aa67ce606a1a/demo/try | bash
+```
+
+The [launcher](try) downloads the [preview](https://github.com/candacelabs/gvisor/releases/tag/hive-20270101.2)
+once and checks its SHA-256. The archive includes `dis`, the fork and a
 stock gVisor release for comparison. Exit with Ctrl-D and repeat the
 command to return to your files. Without a terminal the launcher uses
 host GCC to run `hello.c`. In scripts, enable `pipefail` to catch a failed
@@ -52,7 +55,8 @@ zero SQL calls. Ctrl-D or `exit` saves `/work` as a tar archive (16 MiB
 limit), publishes it with the sources in one Hive revision and prints the
 revision ID. Reopen the shell to read it in a fresh kernel. Each archive
 write replaces the growing PostgreSQL value, so large saves can be slow.
-A forced stop can lose unpublished changes.
+A forced stop can lose unpublished changes and leave the interrupted
+worker's staging rows in PostgreSQL.
 
 The containers stop on exit. A named Docker volume retains revisions and
 metrics across devcontainer replacements. The launcher reuses the volume
@@ -156,7 +160,7 @@ each start and remove a private PostgreSQL 17 cluster under the user's state
 directory. Install `pgcrypto` and set `PG_BIN` to the PostgreSQL binary
 directory if needed.
 
-For a source checkout install [the tested dis revision](https://github.com/candacelabs/dis/tree/a36cb973174f8ab442655171f6429cf28ce9804e)
+For a source checkout install [the bundled dis revision](https://github.com/candacelabs/dis/tree/04e5b773c88f7d7605f2d0a04c23012ffa35a095)
 on `PATH` or at `demo/dis`. Build the fork once from the repository root:
 
 ```sh
