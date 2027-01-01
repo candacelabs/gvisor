@@ -106,6 +106,18 @@ type Mappable interface {
 	InvalidateUnsavable(ctx context.Context) error
 }
 
+// PrivatePageMappable supplies the initial contents of private PMAs in place
+// of Translate. It can only be mapped privately.
+type PrivatePageMappable interface {
+	Mappable
+
+	// ReadPrivatePage fills dst at the given page-aligned offset. dst is one
+	// page long and is valid only during the call. As with Translate, MM
+	// locks are held, so the method must not reenter MM. Different address
+	// spaces may call it concurrently.
+	ReadPrivatePage(ctx context.Context, offset uint64, dst safemem.BlockSeq) error
+}
+
 // Translations are returned by Mappable.Translate.
 type Translation struct {
 	// Source is the translated range in the Mappable.

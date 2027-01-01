@@ -122,7 +122,7 @@ func (mm *MemoryManager) MMap(ctx context.Context, opts memmap.MMapOpts) (hostar
 	if opts.GrowsDown && opts.Mappable != nil {
 		return 0, linuxerr.EINVAL
 	}
-	_, privateSource := opts.Mappable.(privatePageMappable)
+	_, privateSource := opts.Mappable.(memmap.PrivatePageMappable)
 	if privateSource && !opts.Private {
 		return 0, linuxerr.EINVAL
 	}
@@ -149,10 +149,6 @@ func (mm *MemoryManager) MMap(ctx context.Context, opts memmap.MMapOpts) (hostar
 	// mm/util.c:vm_mmap_pgoff() => mm/gup.c:__mm_populate() =>
 	// populate_vma_page_range(). Confirm this behavior.
 	switch {
-	case privateSource && opts.PlatformEffect == memmap.PlatformEffectDefault:
-		// Defer reading the page source even when MCL_FUTURE is in effect.
-		mm.mappingMu.Unlock()
-
 	case opts.PlatformEffect >= memmap.PlatformEffectPopulate:
 		if opts.RequirePlatformEffect {
 			if err := mm.populateVMA(ctx, vseg, ar, opts.PlatformEffect); err != nil {
@@ -165,8 +161,8 @@ func (mm *MemoryManager) MMap(ctx context.Context, opts memmap.MMapOpts) (hostar
 		}
 		fallthrough
 
-	case opts.MLockMode == memmap.MLockEager:
-		// Get pmas and map as requested.
+	case opts.MLockMode == memmap.MLockEager && !privateSource:
+		// Private page sources defer reads unless explicitly populated.
 		mm.populateVMAAndUnlock(ctx, vseg, ar, opts.PlatformEffect)
 
 	case opts.Mappable == nil && length <= hostarch.Addr(hostarch.HugePageSize):

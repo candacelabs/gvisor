@@ -104,24 +104,13 @@ func checkedRange(m *mm.MemoryManager, addr hostarch.Addr, length uint64) (hosta
 
 type mapping struct {
 	memmap.MappableNoHugepages
+	memmap.MappableNoTrackMappings
 	base   uint64
 	length uint64
 	read   func(context.Context, uint64) ([]byte, error)
 }
 
-// AddMapping implements memmap.Mappable.AddMapping.
-func (*mapping) AddMapping(context.Context, memmap.MappingSpace, hostarch.AddrRange, uint64, bool) error {
-	return nil
-}
-
-// RemoveMapping implements memmap.Mappable.RemoveMapping.
-func (*mapping) RemoveMapping(context.Context, memmap.MappingSpace, hostarch.AddrRange, uint64, bool) {
-}
-
-// CopyMapping implements memmap.Mappable.CopyMapping.
-func (*mapping) CopyMapping(context.Context, memmap.MappingSpace, hostarch.AddrRange, hostarch.AddrRange, uint64, bool) error {
-	return nil
-}
+var _ memmap.PrivatePageMappable = (*mapping)(nil)
 
 // Translate implements memmap.Mappable.Translate. Hive pages are filled
 // directly into private PMAs.

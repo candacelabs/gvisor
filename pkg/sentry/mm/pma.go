@@ -219,16 +219,6 @@ func (mm *MemoryManager) getAllocationDirection(ar hostarch.AddrRange, vma *vma)
 	return pgalloc.BottomUp
 }
 
-// privatePageMappable supplies the initial contents of private PMAs instead of
-// translating to a separate backing file.
-type privatePageMappable interface {
-	// ReadPrivatePage fills dst with the contents at the given page-aligned
-	// offset. dst is one page long and is valid only during the call. MM
-	// locks are held, so the method must not reenter MM. It may be called
-	// concurrently by different MemoryManagers.
-	ReadPrivatePage(ctx context.Context, offset uint64, dst safemem.BlockSeq) error
-}
-
 // getPMAsInternalLocked is equivalent to getPMAsLocked, with the following
 // exceptions:
 //
@@ -291,7 +281,7 @@ func (mm *MemoryManager) getPMAsInternalLocked(ctx context.Context, vseg vmaIter
 						panic(fmt.Sprintf("vseg %v and pgap %v do not overlap", vseg, pgap))
 					}
 				}
-				source, _ := vma.mappable.(privatePageMappable)
+				source, _ := vma.mappable.(memmap.PrivatePageMappable)
 				if vma.mappable == nil || source != nil {
 					// Private anonymous mappings get pmas by allocating.
 					// The allocated range is limited to ar, expanded to
@@ -338,17 +328,17 @@ func (mm *MemoryManager) getPMAsInternalLocked(ctx context.Context, vseg vmaIter
 						Dir:     allocDir,
 					}
 					if source != nil {
-						// Read only the pages required by this access.
+						// Commit one page at a time. A read error must not
+						// cause the rest of the range to be populated.
 						allocAR = optAR.Intersect(ar)
+						allocAR.End = allocAR.Start + hostarch.Addr(hostarch.PageSize)
 						offset := vseg.mappableOffsetAt(allocAR.Start)
-						pageSize := uint64(hostarch.PageSize)
 						allocOpts.Mode = pgalloc.AllocateAndWritePopulate
 						allocOpts.ReaderFunc = func(dsts safemem.BlockSeq) (uint64, error) {
-							if err := source.ReadPrivatePage(ctx, offset, dsts.TakeFirst64(pageSize)); err != nil {
+							if err := source.ReadPrivatePage(ctx, offset, dsts); err != nil {
 								return 0, &memmap.BusError{Err: err}
 							}
-							offset += pageSize
-							return pageSize, nil
+							return uint64(hostarch.PageSize), nil
 						}
 					} else if callerIndirectCommit && (huge || allocAR.Length() == hostarch.Addr(hostarch.PageSize)) {
 						// The caller commits every allocated huge page, but
@@ -357,11 +347,7 @@ func (mm *MemoryManager) getPMAsInternalLocked(ctx context.Context, vseg vmaIter
 					}
 					fr, err := mm.mf.Allocate(uint64(allocAR.Length()), allocOpts)
 					if err != nil {
-						if fr.Length() == 0 {
-							return pstart, pgap, err
-						}
-						// Install the successfully filled prefix.
-						allocAR.End = allocAR.Start + hostarch.Addr(fr.Length())
+						return pstart, pgap, err
 					}
 					if checkInvariants {
 						if !fr.WellFormed() || fr.Length() != uint64(allocAR.Length()) {
@@ -382,9 +368,6 @@ func (mm *MemoryManager) getPMAsInternalLocked(ctx context.Context, vseg vmaIter
 						huge:    huge,
 					})
 					pstart = pmaIterator{} // iterators invalidated
-					if err != nil {
-						return pstart, pseg.NextGap(), err
-					}
 					pseg, pgap = pseg.NextNonEmpty()
 				} else {
 					// Other mappings get pmas by translating.
