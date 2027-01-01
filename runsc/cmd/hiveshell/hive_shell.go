@@ -185,11 +185,12 @@ func runHiveShell(ctx context.Context, conf *config.Config) (linux.WaitStatus, e
 			}
 		}
 	}
+	const workDir = "/src"
 	spec := &specs.Spec{
 		Hostname: "hive-fork",
 		Root:     &specs.Root{Path: "/base", Readonly: true},
 		Process: &specs.Process{
-			Terminal: true, Cwd: "/work",
+			Terminal: true, Cwd: workDir,
 			Args: []string{"/bin/bash", "--noprofile", "--rcfile", "/etc/bashrc", "-i"},
 			Env: []string{"PATH=/usr/bin:/bin", "HOME=/run", "TMPDIR=/run", "LANG=C.UTF-8",
 				"TERM=" + os.Getenv("TERM"), "HIVE_DASHBOARD=" + url},
@@ -197,7 +198,7 @@ func runHiveShell(ctx context.Context, conf *config.Config) (linux.WaitStatus, e
 		Mounts: []specs.Mount{
 			{Type: "bind", Source: "/usr", Destination: "/usr", Options: []string{"rbind", "ro", "nosuid", "nodev"}},
 			{Type: "tmpfs", Destination: "/run"},
-			{Type: "tmpfs", Destination: "/work"},
+			{Type: "tmpfs", Destination: workDir},
 		},
 	}
 
@@ -333,7 +334,7 @@ func runHiveShell(ctx context.Context, conf *config.Config) (linux.WaitStatus, e
 			}
 			return l.WaitExit(), nil
 		case "":
-			return 0, errors.New("shell exited without saving /work")
+			return 0, errors.New("shell exited without saving " + workDir)
 		default:
 			var code uint8
 			var us int64

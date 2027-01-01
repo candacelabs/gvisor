@@ -3,8 +3,9 @@
 ### CSF Hive Kernel: interactive demo topology
 
 Give users the single `curl` command in [demo/README.md](demo/README.md).
-It opens one Hive prompt. `dis shell` and `runsc hive-shell` are successive
-internal steps. Reserve `demo/run` for noninteractive examples and benchmarks.
+It opens one Hive prompt in `/src`, the default guest working directory.
+`dis shell` and `runsc hive-shell` are successive internal steps. Reserve
+`demo/run` for noninteractive examples and benchmarks.
 
 The [interactive demo](demo/README.md#interactive-demo-topology) uses one
 Linux Docker host (physical or virtual) and two sibling containers. The
@@ -20,7 +21,8 @@ registered `runsc` stock.
 -   The fork accesses `csf` and writes `csf_metrics` over a Unix socket.
     Compose starts Grafana outside `dis` with read-only metrics access.
     Keep the socket and credentials outside the inner guest. `/hive` is
-    CSF-backed; a clean exit saves `/work` from tmpfs to the same revision.
+    CSF-backed; a clean exit saves `/src` from tmpfs to the same revision.
+    Keep the archive name `work.tar` so older revisions reopen in `/src`.
     The PostgreSQL volume persists across sessions.
 
 ### What is gVisor?

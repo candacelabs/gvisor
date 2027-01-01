@@ -36,7 +36,7 @@ state=${XDG_STATE_HOME:-$HOME/.local/state}
 mkdir -p "$state"
 dir=$(mktemp -d "$state/csf-dev.XXXXXXXX")
 trap 'rm -rf "$dir"' EXIT
-mkdir -p "$dir"/rootfs/{dev,sys,proc,usr,work,run,tmp,etc/alternatives}
+mkdir -p "$dir"/rootfs/{dev,sys,proc,usr,src,run,tmp,etc/alternatives}
 for d in bin lib lib64; do ln -s "usr/$d" "$dir/rootfs/$d"; done
 ln -s /usr/bin/gcc "$dir/rootfs/etc/alternatives/cc"
 ln -s /usr/bin/vim.basic "$dir/rootfs/etc/alternatives/vi"
@@ -44,14 +44,14 @@ echo 'root:x:0:0:root:/run:/bin/bash' > "$dir/rootfs/etc/passwd"
 echo 'root:x:0:' > "$dir/rootfs/etc/group"
 jq -n --arg base "$PWD" --arg label "$label" --arg term "${TERM:-xterm}" '
     {ociVersion:"1.2.0", hostname:$label, root:{path:"rootfs",readonly:true},
-     process:{terminal:false, user:{uid:0,gid:0}, cwd:"/work", args:$ARGS.positional,
+     process:{terminal:false, user:{uid:0,gid:0}, cwd:"/src", args:$ARGS.positional,
               env:["HOME=/run","PATH=/usr/bin:/bin","TMPDIR=/run","LANG=C.UTF-8",
                    ("TERM="+$term)]},
      mounts:[{destination:"/proc",type:"proc"}, {destination:"/sys",type:"sysfs"},
              {destination:"/dev",type:"tmpfs"}, {destination:"/run",type:"tmpfs"},
              {destination:"/tmp",type:"tmpfs"},
              {destination:"/usr",type:"bind",source:"/usr",options:["rbind","ro","nosuid","nodev"]},
-             {destination:"/work",type:"bind",source:($base+"/work"),options:["rbind","rw","nosuid","nodev"]}]}
+             {destination:"/src",type:"bind",source:($base+"/work"),options:["rbind","rw","nosuid","nodev"]}]}
 ' --args -- "$@" > "$dir/config.json"
 if [[ -t 0 ]]; then exec </dev/null; fi
 "$runtime" --root="$dir/state" --rootless --platform=systrap --network=none \

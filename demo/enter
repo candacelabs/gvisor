@@ -2,7 +2,7 @@
 # dis shell runs this in the stock kernel. Only /base and /usr are
 # visible to the nested shell; the database socket stays in /workspace.
 set -euo pipefail
-mkdir -p /base/{dev,sys,proc,usr,work,hive,run,tmp,etc/alternatives}
+mkdir -p /base/{dev,sys,proc,usr,src,hive,run,tmp,etc/alternatives}
 for d in bin lib lib64; do ln -s "usr/$d" "/base/$d"; done
 ln -s /usr/bin/gcc /base/etc/alternatives/cc
 ln -s /usr/bin/vim.tiny /base/etc/alternatives/vi

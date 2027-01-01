@@ -123,16 +123,17 @@ r="$out/runsc"
 - [ ] For a [demo bundle](../demo/README.md#setup), compare its entire `demo/fork`
   and `demo/boot_test` with the matching builds. Run `./demo/run fork hello.c`
   and `./demo/run compare`; expect `hive-fork` and “Every byte verified”.
-- [ ] Run the [release's curl command](https://github.com/candacelabs/gvisor/releases/tag/hive-20270101.2)
+- [ ] Run the [release's curl command](https://github.com/candacelabs/gvisor/releases/tag/hive-20270101.3)
   twice in a terminal. Check `dis` uses Docker's stock `runsc` and the fork
   has a different boot ID. Check PostgreSQL runs as PID 1 in `dis`, the
   data volume survives recreation, and only Grafana runs in Compose.
   Check that `/workspace` is read-only except for its socket directory.
   With a partially initialized test database, expect the launcher to stop
   before Grafana starts and leave the data volume intact.
-  Compile and run `hello.c`. Check `/work/a.out` and the SQL counters in
-  Grafana. Interrupt `sleep` and check `$?` is 130. Edit a file in `/work`
-  on the first run and confirm it persists on the second.
+  Check that `pwd` prints `/src`. Compile and run `hello.c`. Check `/src/a.out`
+  and the SQL counters in Grafana. Interrupt `sleep` and check `$?` is 130.
+  Edit a file in `/src`, exit from a different directory and confirm that
+  the next session starts in `/src` with the file and executable intact.
   Without a terminal, expect `Hello from hive-fork`. Check that bare `stock`
   and `fork` arguments return status 2 without opening a shell. For both
   modes, pipe input to a one-shot command and check the output, e.g.

@@ -8,8 +8,8 @@
 
 ## Candace Labs · CSF Hive Kernel
 
-The [one-command demo](demo/README.md) opens a single shell in the Hive
-kernel. Docker manages **two sibling containers** on one Linux host. Stock
+The [one-command demo](demo/README.md) opens a single Hive shell in `/src`.
+Docker manages **two sibling containers** on one Linux host. Stock
 gVisor provides the outer sandbox for `dis`. The fork starts a **nested
 gVisor kernel** inside that sandbox.
 
@@ -18,7 +18,7 @@ Docker Engine (on bare metal or in an existing VM)
 ├── dis devcontainer · stock runsc
 │   ├── PostgreSQL 17 (PID 1)
 │   └── fork's runsc hive-shell
-│       └── CSF Hive Kernel → Bash, GCC and your programs
+│       └── CSF Hive Kernel → Bash, GCC and your programs in /src
 └── Grafana · Docker Compose → read-only access to csf_metrics
 ```
 
