@@ -1,10 +1,14 @@
 # Candace Labs · CSF Hive Kernel
 
-Use the [single curl command on the release page](https://github.com/candacelabs/gvisor/releases/tag/hive-20270101.3)
-in a Linux x86-64 terminal with Docker, Compose v2.26.0 or newer and
-stock `runsc` registered with Docker.
+In a Linux x86-64 terminal with Docker, Compose v2.26.0 or newer and
+stock `runsc` registered with Docker, run:
 
-The launcher downloads the archive once and checks its SHA-256. It includes
+```sh
+curl -fsSL https://raw.githubusercontent.com/candacelabs/gvisor/c86e28165d126df4c317cbca2e09ae08d4163b35/demo/try | bash
+```
+
+The [launcher](try) downloads the [preview](https://github.com/candacelabs/gvisor/releases/tag/hive-20270101.3)
+once and checks its SHA-256. The archive includes
 [`dis`](https://github.com/candacelabs/dis/tree/04e5b773c88f7d7605f2d0a04c23012ffa35a095),
 the fork and a stock gVisor release for comparison. Exit with Ctrl-D and repeat the
 command to return to your files. Without a terminal the launcher uses
@@ -95,13 +99,17 @@ mounts the same Unix socket directory at `/socket` and reads only
 external network access.
 
 The shell starts in `/src`. `hello.c` and `copy.c` link to the native CSF
-mount at `/hive`. Overwrite these files with `>`; atomic append (`>>`)
-is unsupported. `/src` uses
-tmpfs for new files and executable mappings, so running `./a.out` can show
-zero SQL calls. Ctrl-D or `exit` saves `/src` as `work.tar` (16 MiB limit),
-publishes it with the sources in one Hive revision and prints the
-revision ID. Reopen the shell to read it in a fresh kernel. Each archive
-write replaces the growing PostgreSQL value, so large saves can be slow.
+mount at `/hive`. GCC reads the source directly from PostgreSQL without
+a checkout. Overwrite these files with `>`; atomic append (`>>`) is
+unsupported.
+
+The native mount supports only predeclared names and cannot map ELF
+executables. The demo uses tmpfs for new files and executables, so running
+`./a.out` can show zero SQL calls. On entry, Bash extracts the previous
+`work.tar` into `/src` if present. Ctrl-D or `exit` saves `/src` to that
+archive (16 MiB limit), publishes it with the sources in one Hive revision
+and prints the revision ID. Each archive write replaces the growing
+PostgreSQL value, so large saves can be slow.
 A forced stop can lose unpublished changes and leave the interrupted
 worker's staging rows in PostgreSQL.
 
@@ -109,6 +117,9 @@ On a clean exit, both nested kernels stop and the launcher removes both
 containers. A named Docker volume retains revisions and metrics across
 devcontainer replacements. On the same Docker host with the same state
 directory, files saved by previews `.1` and `.2` reopen in `/src`.
+Update absolute paths under `/work` in your own scripts and symlinks.
+Relative links and the links to `/hive` keep working.
+
 Keep `${XDG_STATE_HOME:-$HOME/.local/state}/csf-hive` private;
 it contains the generated credentials. Use trusted test inputs only.
 The `hive-shell` sidecar runs the embedded ptrace Sentry with its own

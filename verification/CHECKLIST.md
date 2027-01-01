@@ -134,6 +134,8 @@ r="$out/runsc"
   and the SQL counters in Grafana. Interrupt `sleep` and check `$?` is 130.
   Edit a file in `/src`, exit from a different directory and confirm that
   the next session starts in `/src` with the file and executable intact.
+  Reopen a `.2` volume. Verify relative links and the links to `/hive`.
+  Check that absolute symlink targets keep their original path.
   Without a terminal, expect `Hello from hive-fork`. Check that bare `stock`
   and `fork` arguments return status 2 without opening a shell. For both
   modes, pipe input to a one-shot command and check the output, e.g.
