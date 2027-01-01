@@ -927,6 +927,12 @@ func (l *Loader) saveWithOpts(saveOpts *state.SaveOpts, execOpts *controlapi.Sav
 	if err := l.waitRestoreIfInProgress(); err != nil {
 		return err
 	}
+	l.mu.Lock()
+	hasHive := l.hive != nil
+	l.mu.Unlock()
+	if hasHive {
+		return fmt.Errorf("cannot checkpoint a Hive worker; use CommitHive for its selected memory and files")
+	}
 	if err := l.waitResumeForSave(); err != nil {
 		if errors.Is(err, errLoaderDestroyed) {
 			return err

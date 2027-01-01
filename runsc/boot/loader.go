@@ -212,6 +212,9 @@ type Loader struct {
 	// root contains information about the root container in the sandbox.
 	root containerInfo
 
+	// hive holds the optional workspace and memory of the root init task.
+	hive *hiveState
+
 	watchdog *watchdog.Watchdog
 
 	// stopSignalForwarding disables forwarding of signals to the sandboxed
@@ -1673,6 +1676,12 @@ func (l *Loader) run() error {
 				return err
 			}
 			l.startupTimer.Reached("root container created")
+
+			if l.hive != nil {
+				if err := l.hive.install(tg.Leader()); err != nil {
+					return err
+				}
+			}
 
 			if seccheck.Global.Enabled(seccheck.PointContainerStart) {
 				evt := pb.Start{
