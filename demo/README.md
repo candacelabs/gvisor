@@ -16,6 +16,33 @@ command again. `/work` maps to `demo/work` on the host. Edits survive exit.
 Both shells use rootless systrap with networking disabled, a read-only `/usr`
 and an ordinary heap.
 
+## Benchmark results
+
+Stock gVisor and the plain fork both copied **1 MiB in about 40 µs**.
+Copying the same bytes and waiting for Hive to commit all 256 pages to
+PostgreSQL took **about 91 ms**, roughly three orders of magnitude longer.
+A fresh kernel could then read and verify every byte.
+
+Median of 24 trials per size and configuration on Linux x86-64 (AMD Ryzen 9
+9950X3D, 32 vCPUs), with PostgreSQL 17.11 and synchronous commits enabled:
+
+| Timed operation | 64 KiB | 256 KiB | 512 KiB | 1 MiB |
+|---|---:|---:|---:|---:|
+| Stock `memcpy` (µs) | 11.09 | 17.24 | 35.32 | 39.94 |
+| Plain fork `memcpy` (µs) | 10.70 | 21.75 | 36.35 | 40.26 |
+| Hive `memcpy` before commit (µs) | 150.80 | 261.88 | 450.42 | 840.73 |
+| `CommitHive` (ms) | 8.33 | 26.30 | 47.04 | 89.18 |
+| Hive copy start to commit reply (ms) | 9.14 | 28.16 | 48.45 | 90.88 |
+| Fresh kernel: first read and check (ms) | 19.18 | 75.61 | 165.89 | 385.68 |
+
+The commit reply interval includes the Hive copy, `CommitHive` and the pipe
+exchange. The first read is timed separately: it covers `memcmp` and the
+page faults that fetch the previous revision or the initial seed. All
+timings exclude kernel startup and teardown.
+
+[Reproduce the benchmark](#one-c-function-three-runs) or open
+[Copy.ipynb](Copy.ipynb) to compare the measurements with the predictions.
+
 ## Setup
 
 Use Linux amd64 with user namespaces, Bash, jq, a merged `/usr` with GCC and
