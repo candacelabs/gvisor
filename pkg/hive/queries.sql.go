@@ -61,6 +61,7 @@ const fork = `-- name: Fork :one
 INSERT INTO csf_hive_refs (repository, name, target, symbolic)
 SELECT v.repository, $1::text, v.revision, '' FROM hive_versions v
 WHERE v.repository = $2 AND v.revision = $3 AND hive_valid_ref($1)
+  AND hive_ref_available(v.repository, $1)
 ON CONFLICT (repository, name) DO NOTHING
 RETURNING target
 `
@@ -130,6 +131,24 @@ func (q *Queries) ListFiles(ctx context.Context, arg ListFilesParams) ([]ListFil
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockWorker = `-- name: LockWorker :one
+SELECT worker FROM hive_workers
+WHERE repository = $1 AND worker = $2
+FOR UPDATE
+`
+
+type LockWorkerParams struct {
+	Repository string
+	Worker     string
+}
+
+func (q *Queries) LockWorker(ctx context.Context, arg LockWorkerParams) (string, error) {
+	row := q.db.QueryRow(ctx, lockWorker, arg.Repository, arg.Worker)
+	var worker string
+	err := row.Scan(&worker)
+	return worker, err
 }
 
 const openWorker = `-- name: OpenWorker :one

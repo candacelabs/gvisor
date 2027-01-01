@@ -108,6 +108,7 @@ WITH RECURSIVE draft AS (
 ), created_ref AS (
     INSERT INTO csf_hive_refs (repository, name, target, symbolic)
     SELECT repository, ref_name, hash, '' FROM version WHERE parent = ''
+      AND hive_ref_available(repository, ref_name)
     ON CONFLICT (repository, name) DO NOTHING
     RETURNING repository, target
 ), advanced_ref AS (
@@ -144,14 +145,16 @@ WITH RECURSIVE draft AS (
     INSERT INTO csf_hive_tree_indexes AS stored (repository, tree, files, bytes)
     SELECT changed_ref.repository, root_tree.hash, totals.files, totals.bytes
     FROM changed_ref CROSS JOIN root_tree CROSS JOIN totals
-    ON CONFLICT (repository, tree) DO UPDATE SET files = NULL
-    WHERE (stored.files, stored.bytes) IS DISTINCT FROM (excluded.files, excluded.bytes)
+    ON CONFLICT (repository, tree) DO UPDATE SET files = CASE
+        WHEN (stored.files, stored.bytes) = (excluded.files, excluded.bytes) THEN stored.files
+    END
+    RETURNING repository, tree
 ), stored_paths AS (
-    -- A reused tree can have an incomplete index. Fill missing paths and
-    -- abort the publication if any existing path disagrees with the tree.
+    -- Lock the index before its paths, in the same order as Hive. Repair
+    -- missing paths and abort if an existing path disagrees with the tree.
     INSERT INTO csf_hive_tree_paths AS stored (repository, tree, parent, name, kind, blob, size)
-    SELECT changed_ref.repository, root_tree.hash, paths.parent, paths.name, paths.kind, paths.blob, paths.size
-    FROM changed_ref CROSS JOIN root_tree CROSS JOIN paths
+    SELECT added_index.repository, added_index.tree, paths.parent, paths.name, paths.kind, paths.blob, paths.size
+    FROM added_index CROSS JOIN paths
     WHERE paths.depth > 0
     ORDER BY paths.parent, paths.name
     ON CONFLICT (repository, tree, parent, name) DO UPDATE SET kind = NULL

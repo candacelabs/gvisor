@@ -249,6 +249,13 @@ var _ = ginkgo.It("branches an anonymous mapping and its workspace across fresh 
 			gomega.Expect(string(b[:])).To(gomega.Equal(want))
 		}
 		wait("R")
+		if branch == "x" {
+			// A failed cold read during capture must report the database
+			// error and leave the worker able to fault the page itself.
+			_, err := l.CommitHive(ctx, ref, parent)
+			gomega.Expect(err).To(gomega.MatchError(pgx.ErrNoRows))
+			gomega.Expect(q.Head(ctx, hive.HeadParams{Repository: repo, RefName: ref})).To(gomega.Equal(parent))
+		}
 		if branch == "p" {
 			gomega.Expect(l.saveWithOpts(&state.SaveOpts{}, &controlapi.SaveRestoreExecOpts{})).To(gomega.MatchError(errHiveCheckpoint))
 			var save sentryapi.FSSaveArgs

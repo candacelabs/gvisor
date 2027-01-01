@@ -53,6 +53,29 @@ func connect(ctx context.Context, dsn string) *pgx.Conn {
 	return conn
 }
 
+// commitWhenBlocked runs op on another connection and commits tx only after
+// PostgreSQL confirms that op is waiting for a lock held by tx.
+func commitWhenBlocked(ctx context.Context, tx pgx.Tx, other *pgx.Conn, op func() error) error {
+	ginkgo.GinkgoTB().Helper()
+	pid := other.PgConn().PID()
+	result := make(chan error, 1)
+	go func() {
+		result <- op()
+		close(result)
+	}()
+	defer func() {
+		tx.Rollback(ctx)
+		<-result
+	}()
+	gomega.Eventually(ctx, func() (bool, error) {
+		var blocked bool
+		err := tx.QueryRow(ctx, `SELECT pg_backend_pid() = ANY(pg_blocking_pids($1))`, pid).Scan(&blocked)
+		return blocked, err
+	}).Should(gomega.BeTrue())
+	gomega.Expect(tx.Commit(ctx)).To(gomega.Succeed())
+	return <-result
+}
+
 func objectCounts(ctx context.Context, conn *pgx.Conn, repo string) (objects, blobs int) {
 	ginkgo.GinkgoTB().Helper()
 	err := conn.QueryRow(ctx, `
@@ -267,6 +290,8 @@ var _ = ginkgo.Describe("Hive snapshots", func() {
 	ginkgo.It("keeps file offsets, holes, and size limits in the worker", func(ctx ginkgo.SpecContext) {
 		const maxSize = 8
 		q := hive.New(conn)
+		_, err := q.OpenWorker(ctx, hive.OpenWorkerParams{Repository: repo, MaxFileSize: 536870910})
+		gomega.Expect(err).To(gomega.HaveOccurred())
 		worker, err := q.OpenWorker(ctx, hive.OpenWorkerParams{
 			Repository: repo, FileNames: []string{stateFile}, MaxFileSize: maxSize,
 			MemoryStart: pageAddr, MemoryEnd: pageAddr,
@@ -402,6 +427,17 @@ var _ = ginkgo.Describe("Hive snapshots", func() {
 			})).To(gomega.Equal([]byte(file.content)), "reopened file %q", file.name)
 		}
 
+		ginkgo.By("checking the intermediate directory even when its index and blobs are intact")
+		tx, err := conn.Begin(ctx)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		defer tx.Rollback(ctx)
+		_, err = tx.Exec(ctx, `UPDATE csf_hive_objects SET content = set_byte(content, 0, 0)
+			WHERE repository = $1 AND hash = $2`, repo, srcEntries[0])
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		_, err = q.ReadVersionFile(ctx, hive.ReadVersionFileParams{Repository: repo, Revision: revision, Name: program})
+		gomega.Expect(err).To(gomega.MatchError(pgx.ErrNoRows))
+		gomega.Expect(tx.Rollback(ctx)).To(gomega.Succeed())
+
 		ginkgo.By("rejecting a reopen when the index changes the executable's mode")
 		mutation, err := conn.Exec(ctx, `
 			UPDATE csf_hive_tree_paths SET kind = 'regular'
@@ -422,11 +458,17 @@ var _ = ginkgo.Describe("Hive snapshots", func() {
 		err := conn.QueryRow(ctx, `SELECT array_agg(name ORDER BY name) FROM hive_tree_entries($1)`, tree).Scan(&names)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(names).To(gomega.Equal([]string{name, "next"}))
-		for _, malformed := range [][]byte{tree[:len(tree)-1], append(bytes.Clone(record), record...)} {
+		for _, malformed := range [][]byte{tree[:len(tree)-1], append(bytes.Clone(record), record...), append(bytes.Clone(record), 'x')} {
 			var count int
 			err := conn.QueryRow(ctx, `SELECT count(*) FROM hive_tree_entries($1)`, malformed).Scan(&count)
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			gomega.Expect(count).To(gomega.BeZero())
+		}
+		for _, invalid := range []string{"", ".", "..", "a/b", strings.Repeat("x", 256)} {
+			sibling := append([]byte("100644 "+invalid+"\x00"), make([]byte, 20)...)
+			err := conn.QueryRow(ctx, `SELECT array_agg(name) FROM hive_tree_entries($1)`, append(sibling, record...)).Scan(&names)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(names).To(gomega.Equal([]string{name}))
 		}
 	}, ginkgo.SpecTimeout(dbTimeout))
 
@@ -523,6 +565,14 @@ var _ = ginkgo.Describe("Hive snapshots", func() {
 		defer cancel()
 		w, err := q.NewWorker(lifetime, opts)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		tx, err := conn.Begin(ctx)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		defer tx.Rollback(ctx)
+		nested, err := hive.New(tx).NewWorker(lifetime, opts)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		_, err = nested.Publish(ctx, mainRef, "", nil)
+		gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring("top-level transaction")))
+		gomega.Expect(tx.Rollback(ctx)).To(gomega.Succeed())
 		original := bytes.Repeat([]byte{42}, pageSize)
 		edit := bytes.Repeat([]byte{99}, pageSize)
 		for _, addr := range []int64{pageAddr, secondAddr} {
@@ -592,12 +642,64 @@ var _ = ginkgo.Describe("Hive snapshots", func() {
 		gomega.Expect(err).To(gomega.MatchError(pgx.ErrNoRows))
 	}, ginkgo.SpecTimeout(dbTimeout))
 
+	ginkgo.It("does not borrow a page from a concurrent capture of the same worker", func(ctx ginkgo.SpecContext) {
+		other := connect(ctx, dsn)
+		lifetime, cancel := context.WithTimeout(ctx, dbTimeout)
+		defer cancel()
+		w, err := hive.New(other).NewWorker(lifetime, hive.OpenWorkerParams{
+			Repository: repo, MemoryStart: pageAddr, MemoryEnd: secondAddr + pageSize,
+		})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		tx, err := conn.Begin(ctx)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		defer tx.Rollback(ctx)
+		q := hive.New(tx)
+		gomega.Expect(q.LockWorker(ctx, hive.LockWorkerParams{Repository: repo, Worker: w.ID()})).To(gomega.Equal(w.ID()))
+		page := make([]byte, pageSize)
+		for _, addr := range []int64{pageAddr, secondAddr} {
+			gomega.Expect(q.WriteMemory(ctx, hive.WriteMemoryParams{Repository: repo, Worker: w.ID(), Address: addr, Page: page})).NotTo(gomega.BeEmpty())
+		}
+		err = commitWhenBlocked(ctx, tx, other, func() error {
+			_, err := w.Publish(ctx, mainRef, "", func(_ func(uint64) ([]byte, error), write func(uint64, []byte) error) error {
+				return write(uint64(pageAddr), page)
+			})
+			return err
+		})
+		gomega.Expect(err).To(gomega.MatchError(pgx.ErrNoRows))
+		_, err = hive.New(conn).Head(ctx, hive.HeadParams{Repository: repo, RefName: mainRef})
+		gomega.Expect(err).To(gomega.MatchError(pgx.ErrNoRows))
+	}, ginkgo.SpecTimeout(dbTimeout))
+
+	ginkgo.It("checks for a conflicting ref after a concurrent creator commits", func(ctx ginkgo.SpecContext) {
+		q := hive.New(conn)
+		worker := openWorker(ctx, q, repo, "", 0)
+		revision, err := q.PublishVersion(ctx, hive.PublishVersionParams{Repository: repo, Worker: worker, RefName: mainRef})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		other := connect(ctx, dsn)
+		tx, err := conn.Begin(ctx)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		defer tx.Rollback(ctx)
+		gomega.Expect(hive.New(tx).Fork(ctx, hive.ForkParams{Repository: repo, RefName: forkRef, Revision: revision})).To(gomega.Equal(revision))
+		err = commitWhenBlocked(ctx, tx, other, func() error {
+			_, err := hive.New(other).Fork(ctx, hive.ForkParams{Repository: repo, RefName: forkRef + "/child", Revision: revision})
+			return err
+		})
+		gomega.Expect(err).To(gomega.MatchError(pgx.ErrNoRows))
+	}, ginkgo.SpecTimeout(dbTimeout))
+
 	ginkgo.It("rejects invalid Git refs and reserved symlinks", func(ctx ginkgo.SpecContext) {
 		q := hive.New(conn)
 		worker := openWorker(ctx, q, repo, "", 0)
 		publish := hive.PublishVersionParams{Repository: repo, Worker: worker, RefName: mainRef}
 		base, err := q.PublishVersion(ctx, publish)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		for _, ref := range []string{"refs/heads", mainRef + "/child"} {
+			publish.RefName = ref
+			_, err := q.PublishVersion(ctx, publish)
+			gomega.Expect(err).To(gomega.MatchError(pgx.ErrNoRows), ref)
+			_, err = q.Fork(ctx, hive.ForkParams{Repository: repo, RefName: ref, Revision: base})
+			gomega.Expect(err).To(gomega.MatchError(pgx.ErrNoRows), ref)
+		}
 		for _, name := range []string{"feature one", "a..b", "dir/.hidden", "topic.lock", "a@{b", "dir//file", "topic\\"} {
 			publish.RefName = "refs/heads/" + name
 			_, err := q.PublishVersion(ctx, publish)

@@ -17,6 +17,7 @@ package hive
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
@@ -109,16 +110,16 @@ func (w *Worker) WriteMemory(ctx context.Context, addr uint64, page []byte) erro
 	return err
 }
 
-// Publish captures all selected pages and advances ref from parent in one transaction.
-// An empty parent creates a new ref. capture must use read for faults and
-// write for staging, sequentially, only during the call. Both use the same
-// connection, including when the pool has only one.
+// Publish captures all selected pages and advances ref from parent in a
+// top-level transaction. An empty parent creates a new ref. capture must use
+// read for faults and write for staging, sequentially, only during the call.
+// Both use the same connection, including when the pool has only one.
 func (w *Worker) Publish(ctx context.Context, ref, parent string, capture func(read func(uint64) ([]byte, error), write func(uint64, []byte) error) error) (string, error) {
 	db, ok := w.q.db.(interface {
-		Begin(context.Context) (pgx.Tx, error)
+		BeginTx(context.Context, pgx.TxOptions) (pgx.Tx, error)
 	})
 	if !ok {
-		return "", fmt.Errorf("publishing a Hive revision requires transactions")
+		return "", fmt.Errorf("publishing a Hive revision requires a top-level transaction")
 	}
 	if err := w.ctx.Err(); err != nil {
 		return "", err
@@ -128,19 +129,32 @@ func (w *Worker) Publish(ctx context.Context, ref, parent string, capture func(r
 	defer context.AfterFunc(w.ctx, cancel)()
 
 	var revision string
-	err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+	err := pgx.BeginTxFunc(ctx, db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		draft := *w
 		draft.q, draft.ctx = w.q.WithTx(tx), ctx
-		// Only pages from this capture count toward the complete image.
+		// Wait for any previous capture before taking the snapshot used
+		// to clear its pages.
+		if _, err := draft.q.LockWorker(ctx, LockWorkerParams{Repository: w.opts.Repository, Worker: w.id}); err != nil {
+			return err
+		}
 		if w.opts.MemoryStart != w.opts.MemoryEnd {
 			if err := draft.q.ClearMemory(ctx, ClearMemoryParams{Repository: w.opts.Repository, Worker: w.id}); err != nil {
 				return err
 			}
 		}
-		if err := capture(draft.ReadMemory, func(addr uint64, page []byte) error {
+		// CopyIn reports a failed fault as EFAULT. Preserve its SQL cause.
+		var readErr error
+		read := func(addr uint64) ([]byte, error) {
+			page, err := draft.ReadMemory(addr)
+			if err != nil {
+				readErr = err
+			}
+			return page, err
+		}
+		if err := capture(read, func(addr uint64, page []byte) error {
 			return draft.WriteMemory(ctx, addr, page)
 		}); err != nil {
-			return err
+			return errors.Join(err, readErr)
 		}
 		var err error
 		revision, err = draft.q.PublishVersion(ctx, PublishVersionParams{
@@ -149,6 +163,9 @@ func (w *Worker) Publish(ctx context.Context, ref, parent string, capture func(r
 		return err
 	})
 	if err != nil {
+		if errors.Is(err, context.Canceled) && w.ctx.Err() != nil {
+			return "", w.ctx.Err()
+		}
 		return "", err
 	}
 	return revision, nil

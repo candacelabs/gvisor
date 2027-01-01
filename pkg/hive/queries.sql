@@ -7,6 +7,7 @@ WHERE r.repository = sqlc.arg(repository) AND r.name = sqlc.arg(ref_name) AND r.
 INSERT INTO csf_hive_refs (repository, name, target, symbolic)
 SELECT v.repository, sqlc.arg(ref_name)::text, v.revision, '' FROM hive_versions v
 WHERE v.repository = sqlc.arg(repository) AND v.revision = sqlc.arg(revision) AND hive_valid_ref(sqlc.arg(ref_name))
+  AND hive_ref_available(v.repository, sqlc.arg(ref_name))
 ON CONFLICT (repository, name) DO NOTHING
 RETURNING target;
 
@@ -49,6 +50,11 @@ SELECT content FROM hive_entries
 WHERE repository = sqlc.arg(repository) AND revision = sqlc.arg(revision)
   AND parent = 'memory' AND kind = 'regular' AND name = lpad(to_hex(sqlc.arg(address)::bigint), 16, '0')
   AND sqlc.arg(address) >= 0 AND sqlc.arg(address) % 4096 = 0 AND octet_length(content) = 4096;
+
+-- name: LockWorker :one
+SELECT worker FROM hive_workers
+WHERE repository = sqlc.arg(repository) AND worker = sqlc.arg(worker)
+FOR UPDATE;
 
 -- name: ClearMemory :exec
 DELETE FROM hive_working_entries

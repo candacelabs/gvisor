@@ -47,6 +47,7 @@ make test DOCKER_BUILD=false TARGETS='//test/hive:hive_test //runsc/boot:boot_te
     the expected parent. Capture and publication share one transaction.
     Pause waits for in-flight I/O. The worker deadline bounds task SQL, and
     the commit context also bounds SQL during capture and publication.
+    `Worker.Publish` requires a pool or a connection for its own transaction.
     Fork a ref at the returned commit and open a fresh worker per successor.
 5.  Cancel the worker context before waiting for blocked I/O to stop. After
     `Destroy`, call `Worker.Close` with a fresh context to remove private rows.
@@ -58,3 +59,8 @@ checkpoints, including filesystem-only saves, and restore for Hive workers.
 Each cold page read checks the pinned memory tree and the requested blob.
 The flat tree has one entry per page. Reading all N pages cold scans N²
 entries. Resident pages need no database reads.
+
+Use `READ COMMITTED` for worker queries. `Fork` and `PublishVersion` serialize
+ref creation per repository and reject conflicting names such as `topic` and
+`topic/child`. Other writers must follow the same rule if they share the ref
+namespace.
