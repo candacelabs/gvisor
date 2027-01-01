@@ -1,14 +1,11 @@
 # Candace Labs · CSF Hive Kernel
 
-In a Linux x86-64 terminal with Docker, Compose and stock `runsc`
-registered with Docker, run:
+Use the [one-command launcher](https://github.com/candacelabs/gvisor/releases/tag/hive-20270101.2)
+in a Linux x86-64 terminal with Docker, Compose and stock `runsc`
+registered with Docker.
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/candacelabs/gvisor/ff064a7e7754ae05f1994c3dda65f8f67a7f2c42/demo/try | bash
-```
-
-The [launcher](try) downloads the [preview](https://github.com/candacelabs/gvisor/releases/tag/hive-20270101.1)
-once and checks its SHA-256. The archive includes `dis`, the fork and a
+The launcher downloads the preview once and checks its SHA-256.
+The archive includes `dis`, the fork and a
 stock gVisor release for comparison. Exit with Ctrl-D and repeat the
 command to return to your files. Without a terminal the launcher uses
 host GCC to run `hello.c`. In scripts, enable `pipefail` to catch a failed
@@ -17,12 +14,13 @@ download. See [Setup](#setup) for requirements.
 ## Candace Labs debug shell
 
 You can also run `./demo/run` from the extracted `hive-demo` directory or
-a [built checkout](#setup). Docker starts a `dis` devcontainer under its
-registered stock `runsc`. Inside it, the fork's `runsc hive-shell` starts
-a second gVisor kernel. Check the two versions and boot IDs at startup.
-The first launch builds a Debian image with Bash, GCC and `vi`.
+a [built checkout](#setup). Stock `runsc` runs the `dis` devcontainer.
+PostgreSQL 17 runs there as the `postgres` user. Inside the same container,
+the fork's `runsc hive-shell` boots a second gVisor kernel with Bash, GCC
+and `vi`. Check the two versions and boot IDs at startup.
 
-Docker Compose runs PostgreSQL 17 and Grafana outside `dis`.
+Docker Compose runs Grafana outside `dis`. It connects to PostgreSQL
+through the same Unix socket as the fork, using a read-only metrics role.
 Open the printed `http://127.0.0.1:…/d/hive-io` link on the same machine.
 Sign in as `admin` with the password from the file shown at startup. Read
 that file in a second **host** terminal. The guest has no database credentials.
@@ -56,8 +54,10 @@ revision ID. Reopen the shell to read it in a fresh kernel. Each archive
 write replaces the growing PostgreSQL value, so large saves can be slow.
 A forced stop can lose unpublished changes.
 
-The containers stop on exit. The Docker volume retains revisions and
-metrics. Keep `${XDG_STATE_HOME:-$HOME/.local/state}/csf-hive` private;
+The containers stop on exit. A named Docker volume retains revisions and
+metrics across devcontainer replacements. The launcher reuses the volume
+from `hive-20270101.1` on the same Docker host with the same state directory.
+Keep `${XDG_STATE_HOME:-$HOME/.local/state}/csf-hive` private;
 it contains the generated credentials. Use trusted test inputs only.
 The `hive-shell` sidecar runs the embedded ptrace Sentry with its own
 seccomp filter disabled. The stock outer kernel provides isolation.
@@ -144,7 +144,7 @@ timings exclude kernel startup and teardown.
 
 Use a non-root account on Linux amd64 with 4 KiB pages, Bash 5, `jq`,
 OpenSSL, `flock` and GNU tar. The debug shell needs a local Docker Engine
-with Compose v2.23.1 or newer, OCI annotation support and stock `runsc`
+with Compose v2.26.0 or newer, OCI annotation support and stock `runsc`
 registered as a runtime. We tested `release-20261230.0`. Check the
 registration with `docker info --format '{{json .Runtimes}}'`. The demo
 leaves the Docker configuration and installed runtime untouched.
@@ -156,7 +156,7 @@ each start and remove a private PostgreSQL 17 cluster under the user's state
 directory. Install `pgcrypto` and set `PG_BIN` to the PostgreSQL binary
 directory if needed.
 
-For a source checkout install [dis with runtime and OCI annotation support](https://github.com/candacelabs/dis/tree/02a545c63b9d7959ca141d60a54d7b326c529363)
+For a source checkout install [the tested dis revision](https://github.com/candacelabs/dis/tree/a36cb973174f8ab442655171f6429cf28ce9804e)
 on `PATH` or at `demo/dis`. Build the fork once from the repository root:
 
 ```sh

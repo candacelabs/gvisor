@@ -18,7 +18,7 @@ set -euo pipefail
 umask 077
 dis=$PWD/dis
 if [[ ! -x $dis ]]; then
-    dis=$(command -v dis) || { echo 'Install dis with runtime support (see demo/README.md).' >&2; exit 1; }
+    dis=$(command -v dis) || { echo 'Install dis with runtime and volume support (see demo/README.md).' >&2; exit 1; }
 fi
 docker compose version >/dev/null || { echo 'The interactive demo needs Docker with Compose.' >&2; exit 1; }
 host=${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}')}
@@ -90,12 +90,13 @@ trap 'exit 1' HUP TERM
 mkdir "$HIVE_PROJECT/.dis"
 install -m 644 .dis/Dockerfile "$HIVE_PROJECT/.dis/"
 # Reuse the volume from the Compose-based PostgreSQL demo.
-printf '\nLABEL dis.mounts="%s_data:/home/postgres/pgdata"\n' "$project" >> "$HIVE_PROJECT/.dis/Dockerfile"
+printf '\nLABEL dis.mounts="%s_data:/home/postgres/pgdata,./socket:/workspace/socket"\n' "$project" >> "$HIVE_PROJECT/.dis/Dockerfile"
 install -d -m 755 "$HIVE_PROJECT/sql"
 install -m 644 init.sql "$HIVE_PROJECT/sql/"
 install -m 644 ../pkg/hive/schema.sql "$HIVE_PROJECT/sql/schema.inc"
 install -m 644 ../pkg/hive/worker.sql "$HIVE_PROJECT/sql/worker.inc"
-install -m 444 "$HIVE_STATE"/keys/{admin,csf,reader,writer} "$HIVE_PROJECT/"
+install -m 400 "$HIVE_STATE/keys/admin" "$HIVE_PROJECT/"
+install -m 444 "$HIVE_STATE"/keys/{csf,reader,writer} "$HIVE_PROJECT/"
 install -m 755 enter "$HIVE_PROJECT/"
 cp bashrc work/{hello,copy}.c "$HIVE_PROJECT/"
 install -d -m 777 "$HIVE_PROJECT/socket"
@@ -106,6 +107,18 @@ if [[ $(docker inspect --format '{{.HostConfig.Runtime}}' "dis-$project-dev") !=
     echo 'dis did not use runsc. Install a version with dis.runtime support.' >&2
     exit 1
 fi
+# An interrupted first initialization can leave a running server without
+# the Hive schema. Check both databases before starting the dashboard.
+dev run sh -ec '
+    export PGHOST=/workspace/socket
+    PGPASSWORD=$(cat csf) psql -XqwAt -U csf -c "SELECT * FROM shell_io LIMIT 0"
+    PGPASSWORD=$(cat reader) psql -XqwAt -U csf_metrics_reader -d csf_metrics \
+        -c "SELECT * FROM metrics.shell, metrics.exec LIMIT 0"
+    PGPASSWORD=$(cat writer) psql -XqwAt -U csf_metrics_writer -d csf_metrics \
+        -c "SELECT boot FROM metrics.exec LIMIT 0"
+'
+rm -f "$HIVE_PROJECT"/{admin,reader}
+chmod 400 "$HIVE_PROJECT"/{csf,writer}
 printf '  Starting Grafana outside dis…\n'
 "${compose[@]}" up --wait --wait-timeout 90 --quiet-pull
 printf 'http://%s/d/hive-io\n' "$("${compose[@]}" port grafana 3000)" > "$HIVE_PROJECT/url"
