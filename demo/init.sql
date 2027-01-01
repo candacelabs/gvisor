@@ -1,6 +1,6 @@
-\set csf `cat /keys/csf`
-\set writer `cat /keys/writer`
-\set reader `cat /keys/reader`
+\set csf `cat /workspace/csf`
+\set writer `cat /workspace/writer`
+\set reader `cat /workspace/reader`
 CREATE ROLE csf LOGIN PASSWORD :'csf';
 CREATE ROLE csf_metrics_writer LOGIN PASSWORD :'writer';
 CREATE ROLE csf_metrics_reader LOGIN PASSWORD :'reader';

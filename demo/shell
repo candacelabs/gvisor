@@ -38,16 +38,13 @@ exec 7<"$HIVE_STATE"
 flock -n 7 || { echo 'The Hive shell is already running.' >&2; exit 1; }
 
 # The enclosing 0700 directory is private. Containers run under separate UIDs.
-install -d -m 755 "$HIVE_STATE"/{keys,sql,grafana}
+install -d -m 755 "$HIVE_STATE"/{keys,grafana}
 for key in keys/{admin,csf,reader,writer} grafana/{password,key}; do
     if [[ ! -s $HIVE_STATE/$key ]]; then
         openssl rand -hex 16 > "$HIVE_STATE/$key"
         chmod 444 "$HIVE_STATE/$key"
     fi
 done
-install -m 644 init.sql "$HIVE_STATE/sql/"
-install -m 644 ../pkg/hive/schema.sql "$HIVE_STATE/sql/schema.inc"
-install -m 644 ../pkg/hive/worker.sql "$HIVE_STATE/sql/worker.inc"
 install -m 644 hive.json "$HIVE_STATE/grafana/"
 cat > "$HIVE_STATE/grafana/source.yaml" <<EOF
 apiVersion: 1
@@ -56,7 +53,7 @@ datasources:
     uid: csf-host-metrics
     type: grafana-postgresql-datasource
     access: proxy
-    url: 127.0.0.1:5432
+    url: /socket
     user: csf_metrics_reader
     secureJsonData: {password: "$(<"$HIVE_STATE/keys/reader")"}
     jsonData: {database: csf_metrics, sslmode: disable, postgresVersion: 1700}
@@ -70,21 +67,21 @@ project=csf-hive-${hash:0:12}
 export HIVE_PROJECT=$HIVE_STATE/$project
 compose=(docker compose --progress quiet -f compose.yaml -p "$project")
 # dis normally forwards the developer's Git, GitHub and SSH credentials.
-# Use a private project with only the fork, example sources and worker keys.
+# Use a private project and an empty home for the demo.
 dev() (
     cd "$HIVE_PROJECT"
     exec env -i PATH="$PATH" HOME="$HIVE_STATE/empty" DOCKER_HOST="$host" "$dis" "$@"
 )
 cleanup() {
     local status=$?
-    dev down >/dev/null || status=1
     "${compose[@]}" down --timeout 30 || status=1
+    dev down >/dev/null || status=1
     rm -rf "$HIVE_PROJECT" || status=1
     exit "$status"
 }
 mkdir -p "$HIVE_STATE/empty"
 # Never write into a workspace left by an interrupted devcontainer.
-mkdir "$HIVE_PROJECT" || {
+mkdir -m 711 "$HIVE_PROJECT" || {
     printf 'Check for an interrupted Hive session in %q.\n' "$HIVE_PROJECT" >&2
     exit 1
 }
@@ -92,18 +89,25 @@ trap cleanup EXIT
 trap 'exit 1' HUP TERM
 mkdir "$HIVE_PROJECT/.dis"
 install -m 644 .dis/Dockerfile "$HIVE_PROJECT/.dis/"
+# Reuse the volume from the Compose-based PostgreSQL demo.
+printf '\nLABEL dis.mounts="%s_data:/home/postgres/pgdata"\n' "$project" >> "$HIVE_PROJECT/.dis/Dockerfile"
+install -d -m 755 "$HIVE_PROJECT/sql"
+install -m 644 init.sql "$HIVE_PROJECT/sql/"
+install -m 644 ../pkg/hive/schema.sql "$HIVE_PROJECT/sql/schema.inc"
+install -m 644 ../pkg/hive/worker.sql "$HIVE_PROJECT/sql/worker.inc"
+install -m 444 "$HIVE_STATE"/keys/{admin,csf,reader,writer} "$HIVE_PROJECT/"
 install -m 755 enter "$HIVE_PROJECT/"
-cp bashrc work/{hello,copy}.c "$HIVE_STATE"/keys/{csf,writer} "$HIVE_PROJECT/"
+cp bashrc work/{hello,copy}.c "$HIVE_PROJECT/"
 install -d -m 777 "$HIVE_PROJECT/socket"
 cp -RL "$1" "$HIVE_PROJECT/fork"
-printf 'Candace Labs  /  Starting dis under %s…\n' "$("$stock" --version | head -1)"
-dev up >"$HIVE_STATE/dis.log" || { tail -20 "$HIVE_STATE/dis.log" >&2; exit 1; }
+printf 'Candace Labs  /  Starting PostgreSQL 17 in dis under %s…\n' "$("$stock" --version | head -1)"
+dev up >"$HIVE_STATE/dis.log" || { tail -20 "$HIVE_STATE/dis.log" >&2; dev logs --tail 15 >&2; exit 1; }
 if [[ $(docker inspect --format '{{.HostConfig.Runtime}}' "dis-$project-dev") != runsc ]]; then
     echo 'dis did not use runsc. Install a version with dis.runtime support.' >&2
     exit 1
 fi
-printf '  Starting PostgreSQL 17 and Grafana outside dis…\n'
+printf '  Starting Grafana outside dis…\n'
 "${compose[@]}" up --wait --wait-timeout 90 --quiet-pull
-printf 'http://%s/d/hive-io\n' "$("${compose[@]}" port postgres 3000)" > "$HIVE_PROJECT/url"
+printf 'http://%s/d/hive-io\n' "$("${compose[@]}" port grafana 3000)" > "$HIVE_PROJECT/url"
 printf 'Grafana user: admin   ·   To read the password in a host terminal:\n  cat %q\n' "$HIVE_STATE/grafana/password"
 dev shell
