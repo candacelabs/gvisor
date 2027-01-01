@@ -8,7 +8,7 @@ sizes=${HIVE_PAGES:-256}
 [[ $(uname -sm) == 'Linux x86_64' && $EUID != 0 ]] || { echo 'Use an unprivileged Linux amd64 account.' >&2; exit 1; }
 for cmd in runsc jq timeout; do command -v "$cmd" >/dev/null; done
 unset GVISOR_SIDECAR_BINARIES_DIR
-boot=../../../bazel-bin/runsc/boot/boot_test_/boot_test
+boot=../bazel-bin/runsc/boot/boot_test_/boot_test
 if [[ -x boot_test ]]; then boot=boot_test; fi
 if [[ ! -x $boot || ! -x $fork/runsc ]]; then
     echo "Build the fork first: make build DOCKER_BUILD=false TARGETS='//:release //runsc/boot:boot_test'" >&2
@@ -52,8 +52,8 @@ CREATE DATABASE hivemm;
 CREATE ROLE worker_test LOGIN;
 ALTER ROLE worker_test SET log_min_duration_statement = 0;
 SQL
-sql hivemm < ../../../pkg/hive/schema.sql
-sql hivemm < ../../../pkg/hive/worker.sql
+sql hivemm < ../pkg/hive/schema.sql
+sql hivemm < ../pkg/hive/worker.sql
 sql hivemm <<'SQL'
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO worker_test;
 SQL

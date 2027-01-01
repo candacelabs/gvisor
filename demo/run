@@ -3,7 +3,7 @@ set -euo pipefail
 cd -P "$(dirname "$0")"
 unset GVISOR_SIDECAR_BINARIES_DIR
 fork="$PWD/fork"
-if [[ ! -x $fork/runsc ]]; then fork="$PWD/../../../bazel-bin/release"; fi
+if [[ ! -x $fork/runsc ]]; then fork="$PWD/../bazel-bin/release"; fi
 case ${1:-fork} in
     fork) runtime="$fork/runsc"; label=hive-fork ;;
     stock) runtime=$(command -v runsc); label=stock ;;

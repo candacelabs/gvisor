@@ -34,10 +34,10 @@ import (
 	"gvisor.dev/gvisor/runsc/config"
 )
 
-// test/hive/demo/compare supplies the private database and the static C guest.
+// demo/compare supplies the private database and the static C guest.
 var _ = ginkgo.It("measures Hive across fresh Sentries", func(ctx ginkgo.SpecContext) {
 	if os.Getenv("HIVE_PAGES") == "" || os.Getenv("HIVE_TEST_DSN") == "" {
-		ginkgo.Skip("use test/hive/demo/run compare")
+		ginkgo.Skip("use ./demo/run compare")
 	}
 	gomega.Expect(gvisordetect.RunningInGVisor()).To(gomega.BeTrue())
 	rounds, err := strconv.Atoi(os.Getenv("HIVE_ROUNDS"))
