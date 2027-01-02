@@ -23,15 +23,13 @@ loop, simulator, robot safety proofs and reinforcement learning are future work.
 Use a non-root account on Linux x86-64 with Docker, Compose v2.26.0 or newer
 and stock `runsc` registered with Docker. Keep the host runtime unchanged.
 See the [setup requirements](demo/README.md#setup) and
-[preview release](https://github.com/candacelabs/gvisor/releases/tag/hive-20270101.3).
+[preview release](https://github.com/candacelabs/gvisor/releases/tag/hive-20270102.0).
 
-**Use disposable data.** The launcher runs preview `.3`. If the database
-cannot report the saved workspace size, this preview can open an empty
-workspace and save it on exit. The [source in this branch](demo/bashrc)
-stops on that error.
+**Use disposable data.** If Hive cannot read the saved workspace size,
+it stops before opening a shell. A clean exit publishes your edits.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/candacelabs/gvisor/c86e28165d126df4c317cbca2e09ae08d4163b35/demo/try | bash
+curl -fsSL https://raw.githubusercontent.com/candacelabs/gvisor/7a48030dd91070f344f0b886d9f353bc2ac5a74d/demo/try | bash
 ```
 
 At the `hive /src ›` prompt, compile a source file and leave a note:

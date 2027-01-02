@@ -4,10 +4,10 @@ In a Linux x86-64 terminal with Docker, Compose v2.26.0 or newer and
 stock `runsc` registered with Docker, run:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/candacelabs/gvisor/c86e28165d126df4c317cbca2e09ae08d4163b35/demo/try | bash
+curl -fsSL https://raw.githubusercontent.com/candacelabs/gvisor/7a48030dd91070f344f0b886d9f353bc2ac5a74d/demo/try | bash
 ```
 
-The [launcher](try) downloads the [preview](https://github.com/candacelabs/gvisor/releases/tag/hive-20270101.3)
+The [launcher](try) downloads the [preview](https://github.com/candacelabs/gvisor/releases/tag/hive-20270102.0)
 once and checks its SHA-256. The archive includes
 [`dis`](https://github.com/candacelabs/dis/tree/04e5b773c88f7d7605f2d0a04c23012ffa35a095),
 the fork and a stock gVisor release for comparison. Exit with Ctrl-D and repeat the
@@ -15,10 +15,8 @@ command to return to your files. Without a terminal the launcher uses
 host GCC to run `hello.c`. In scripts, enable `pipefail` to catch a failed
 download. See [Setup](#setup) for requirements.
 
-Use disposable data with `.3`. A failed archive size lookup can make that
-preview start a fresh workspace and save it on exit. The checkout stops
-on this error. Run `compare` from the checkout to use the restricted
-PostgreSQL login for the benchmark.
+Use disposable data. If Hive cannot read the size of `work.tar`, it
+stops before opening the shell and leaves the saved revision intact.
 
 ## Candace Labs debug shell
 
@@ -121,17 +119,22 @@ worker's staging rows in PostgreSQL.
 On a clean exit, both nested kernels stop and the launcher removes both
 containers. A named Docker volume retains revisions and metrics across
 devcontainer replacements. On the same Docker host with the same state
-directory, files saved by previews `.1` and `.2` reopen in `/src`.
+directory, files saved by `hive-20270101.1` through `hive-20270101.3`
+reopen in `/src`.
 Update scripts and symlinks that refer to the old `/work` directory.
 Relative links within the saved tree and links to `/hive` keep working.
 
 Keep `${XDG_STATE_HOME:-$HOME/.local/state}/csf-hive` private;
 it contains the generated credentials. Use trusted test inputs only.
-The `hive-shell` sidecar runs the embedded ptrace Sentry with its own
-seccomp filter disabled. The stock outer kernel provides isolation.
-In the Bazel release, the ordinary OCI Sentry keeps its normal restrictions
-and excludes the embedded Gofer and database client. The Go source export
-includes the Gofer dependency in `boot`; use the Bazel fileset for this demo.
+The regular OCI Sentry in the Bazel release contains the Gofer filesystem
+client (`pkg/sentry/fsimpl/gofer`). The server (`runsc/gofer/fs`) runs in
+a separate process. The Sentry also excludes the PostgreSQL client.
+
+The trusted `hive-shell` sidecar runs the embedded ptrace Sentry, Gofer
+server and PostgreSQL client in one process. It disables the inner seccomp
+filter and relies on the outer stock kernel for isolation. Use the complete
+Bazel release for this demo. The Go source export includes the Gofer server
+dependency in `boot`.
 
 ## Experiment
 
