@@ -123,6 +123,13 @@ r="$out/runsc"
 - [ ] For a [demo bundle](../demo/README.md#setup), compare its entire `demo/fork`
   and `demo/boot_test` with the matching builds. Run `./demo/run fork hello.c`
   and `./demo/run compare`; expect `hive-fork` and “Every byte verified”.
+- [ ] In a disposable **source checkout**, check that the benchmark socket
+  accepts passwordless `worker_test` access only to `hivemm` and requires a
+  password for `postgres`. Set conflicting `DOCKER_CONTEXT` and `DOCKER_HOST`
+  values. Check that Docker, Compose and `dis` use the same local socket or
+  that the launcher rejects a remote endpoint before starting containers.
+  Make `stat /hive/work.tar` fail during shell startup. Check that no prompt
+  appears and the saved revision stays unchanged.
 - [ ] Run the [release's curl command](https://github.com/candacelabs/gvisor/releases/tag/hive-20270101.3)
   twice in a terminal. Check `dis` uses Docker's stock `runsc` and the fork
   has a different boot ID. Check PostgreSQL runs as PID 1 in `dis`, the

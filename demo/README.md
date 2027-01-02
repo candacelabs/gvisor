@@ -15,6 +15,11 @@ command to return to your files. Without a terminal the launcher uses
 host GCC to run `hello.c`. In scripts, enable `pipefail` to catch a failed
 download. See [Setup](#setup) for requirements.
 
+Use disposable data with `.3`. A failed archive size lookup can make that
+preview start a fresh workspace and save it on exit. The checkout stops
+on this error. Run `compare` from the checkout to use the restricted
+PostgreSQL login for the benchmark.
+
 ## Candace Labs debug shell
 
 The command takes you directly to `hive /src ›`. Startup prints
