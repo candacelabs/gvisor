@@ -27,7 +27,8 @@ host=$(docker context inspect --format '{{.Endpoints.docker.Host}}')
 unset DOCKER_CONTEXT
 export DOCKER_HOST=$host
 stock=$(docker info --format '{{with index .Runtimes "runsc"}}{{.Path}}{{end}}')
-if [[ ! -x $stock ]] || ! "$stock" --version | grep -q '^runsc version release-'; then
+if [[ ! -x $stock ]] || ! stock_version=$("$stock" --version) ||
+        [[ $stock_version != 'runsc version release-'* ]]; then
     echo 'Register stock release runsc with Docker before starting Hive.' >&2
     exit 1
 fi
@@ -104,7 +105,7 @@ install -m 755 enter "$HIVE_PROJECT/"
 cp bashrc work/{hello,copy}.c "$HIVE_PROJECT/"
 install -d -m 777 "$HIVE_PROJECT/socket"
 cp -RL "$1" "$HIVE_PROJECT/fork"
-printf 'Candace Labs  /  Starting PostgreSQL 17 in dis under %s…\n' "$("$stock" --version | head -1)"
+printf 'Candace Labs  /  Starting PostgreSQL 17 in dis under %s…\n' "${stock_version%%$'\n'*}"
 dev up >"$HIVE_STATE/dis.log" || { tail -20 "$HIVE_STATE/dis.log" >&2; dev logs --tail 15 >&2; exit 1; }
 if [[ $(docker inspect --format '{{.HostConfig.Runtime}}' "dis-$project-dev") != runsc ]]; then
     echo 'dis did not use runsc. Install a version with dis.runtime support.' >&2
