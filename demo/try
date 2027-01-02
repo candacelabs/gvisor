@@ -24,8 +24,8 @@ if (( $# == 1 )) && [[ $1 == stock || $1 == fork ]]; then
     exit 2
 fi
 
-tag=hive-20270101.3
-sha=b8d263382a256a5dd8420fa5ed8ab805c77c9a759e0ec06f4249ac0fbbd43e14
+tag=hive-20270102.0
+sha=7cfc8ecd1b290076ccb026ea1f99a86e4be521268f2046f50476620347295862
 base=${XDG_DATA_HOME:-$HOME/.local/share}/csf-hive
 if [[ ! -d $base/$tag ]]; then
     (
