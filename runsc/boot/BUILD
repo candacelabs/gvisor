@@ -175,7 +175,10 @@ go_library(
     ],
 )
 
-exports_files(["embedded.go"], visibility = ["//:__pkg__"])
+exports_files(
+    ["embedded.go"],
+    visibility = ["//:__pkg__"],
+)
 
 # Only trusted embedded kernels run their own gofers. Keep gofer code out
 # of the regular OCI Sentry.
