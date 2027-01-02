@@ -579,6 +579,30 @@
   commit: 9316a62528ac99aaecb4e47eadd6dc8aa6533d58
   sha256: 7e9a0a74ebfb0e2d1cde49fe5e7c8f54975b16601ceaa4a308887790e4f101dc
   license: BSD-3-Clause
+- dependency: github.com/jackc/pgpassfile
+  version: v1.0.0
+  retrieved: "2027-01-01"
+  commit: 99d8e8e28945ffceaf75b0299fcb2bb656b8a683
+  sha256: 1cc79fb0b80f54b568afd3f4648dd1c349f746ad7c379df8d7f9e0eb1cac938b
+  license: MIT
+- dependency: github.com/jackc/pgservicefile
+  version: v0.0.0-20240606120523-5a60cdf6a761
+  retrieved: "2027-01-01"
+  commit: 5a60cdf6a76120dc3d5152b95f3b5fd8aa7cc9eb
+  sha256: c9e31c91aebf96eb246bd410d1849cc7666d955a1e20ca2eba1c30b4eb89335f
+  license: MIT
+- dependency: github.com/jackc/pgx/v5
+  version: v5.10.0
+  retrieved: "2027-01-01"
+  commit: 7293fb11125be0373a92f716683f2d494f6fd4b0
+  sha256: bfc29f3326851fb4fc12bfa5678ea804e09ef01810948688e49dae3c62d23359
+  license: MIT
+- dependency: github.com/jackc/puddle/v2
+  version: v2.2.2
+  retrieved: "2027-01-01"
+  commit: bd09d14bd4018b6d65a9d7770e2f3ddf8b00af1c
+  sha256: f1f0789098a0bcb5ff3c7024f9ee387a6748446e1bc6713b13a63d763a9fb11e
+  license: MIT
 - dependency: github.com/josharian/intern
   version: v1.0.0
   retrieved: "2026-08-27"
@@ -695,6 +719,18 @@
   commit: a7dc8b61c822
   sha256: 3d7ce17916779890be02ea6b3dd6345c3c30c1df502ad9d8b5b9b310e636afd9
   license: BSD-3-Clause
+- dependency: github.com/onsi/ginkgo/v2
+  version: v2.21.0
+  retrieved: "2027-01-01"
+  commit: ac8918e9fd5e8174adc91e13b9b905b554d14e38
+  sha256: 60300fc060f1fd8677160d7d1243508dbaff6199afe3775817cedeb03ed26511
+  license: MIT
+- dependency: github.com/onsi/gomega
+  version: v1.35.1
+  retrieved: "2027-01-01"
+  commit: 9f5a208e8adf32c11daf594b3c98a513f13388dd
+  sha256: 9115b19403e7861db858ce43f873bb345f57f5f53eb2c32c0cd5e5f91dd6d3cf
+  license: MIT
 - dependency: github.com/opencontainers/go-digest
   version: v1.0.0
   retrieved: "2026-08-27"
@@ -885,6 +921,12 @@
   commit: ""
   sha256: 0417b4203eb1454a0eeda59e79f426c27fcfb9e3c74077060303429cc16db307
   license: MIT
+- dependency: go.uber.org/mock
+  version: v0.6.0
+  retrieved: "2027-01-01"
+  commit: 2d1c58167e30f380cf78e44a43b100a14767e817
+  sha256: 64e9c159c974cd05c09eae2e0fa1558e7f5eef0c85434208526b052785e1b90f
+  license: Apache-2.0
 - dependency: go.uber.org/multierr
   version: v1.8.0
   retrieved: "2026-08-27"

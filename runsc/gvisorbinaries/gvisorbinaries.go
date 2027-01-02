@@ -65,6 +65,7 @@ import (
 // Sidecar binary filenames under the "gvisor-bin/" directory.
 const (
 	metricServerName            = "runsc-metric-server"
+	hiveShellName               = "runsc-hive-shell"
 	checkpointGoferName         = "checkpointgofer"
 	netgoferName                = "runsc-netgofer"
 	gvisorSentryName            = "gvisor_sentry"
@@ -204,6 +205,8 @@ func VerifyMatchingRelease(b *Binary) {
 var (
 	// MetricServer is the `runsc metric-server` sidecar binary.
 	MetricServer = Binary{Name: metricServerName}
+	// HiveShell is the trusted nested demo sidecar.
+	HiveShell = Binary{Name: hiveShellName}
 	// CheckpointGofer is the checkpoint gofer sidecar binary.
 	CheckpointGofer = Binary{Name: checkpointGoferName}
 	// Netgofer is the netgofer sidecar binary.
@@ -225,7 +228,7 @@ var (
 )
 
 // All lists every sidecar present in a standard installation.
-var All = []*Binary{&MetricServer, &CheckpointGofer, &Netgofer, &GvisorSentry, &GvisorSentryPrewarmer, &FDParking, &ProcUmounter}
+var All = []*Binary{&MetricServer, &HiveShell, &CheckpointGofer, &Netgofer, &GvisorSentry, &GvisorSentryPrewarmer, &FDParking, &ProcUmounter}
 
 // Options is the set of options used to execute a sidecar binary.
 type Options struct {

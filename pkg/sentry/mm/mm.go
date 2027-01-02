@@ -21,10 +21,10 @@
 //		mm.MemoryManager.metadataMu
 //			mm.MemoryManager.mappingMu
 //				Locks taken by memmap.MappingIdentity and memmap.Mappable methods other
-//				than Translate
+//				than Translate and ReadPrivatePage
 //					kernel.TaskSet.mu
 //						mm.MemoryManager.activeMu
-//							Locks taken by memmap.Mappable.Translate
+//							Locks taken by Translate and ReadPrivatePage
 //								platform.AddressSpace locks
 //									memmap.File locks
 //					mm.aioManager.mu

@@ -7,7 +7,10 @@ package(
 
 benchmark_test(
     name = "bazel_test",
-    srcs = ["bazel_test.go"],
+    srcs = [
+        "absl_dev_test.go",
+        "bazel_test.go",
+    ],
     use_for_pgo = False,
     visibility = ["//:sandbox"],
     deps = [

@@ -260,6 +260,12 @@ In the sentry:
 -   Mappings from sentry file offsets to host file offsets are abstracted
     through interface method [`memmap.Mappable.Translate`][memmap].
 
+-   A [`memmap.PrivatePageMappable`][memmap] fills one private page on demand
+    through `ReadPrivatePage`. This runs under the same MM locks as `Translate`.
+    `MCL_FUTURE` alone does not populate the mapping at creation. Fork uses
+    ordinary copy-on-write. Discarding a page causes the next access to read
+    it again.
+
 -   Reverse mappings from sentry file offsets to virtual mappings are abstracted
     through interface methods
     [`memmap.Mappable.AddMapping` and `memmap.Mappable.RemoveMapping`][memmap].

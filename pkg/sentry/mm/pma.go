@@ -281,7 +281,8 @@ func (mm *MemoryManager) getPMAsInternalLocked(ctx context.Context, vseg vmaIter
 						panic(fmt.Sprintf("vseg %v and pgap %v do not overlap", vseg, pgap))
 					}
 				}
-				if vma.mappable == nil {
+				source, _ := vma.mappable.(memmap.PrivatePageMappable)
+				if vma.mappable == nil || source != nil {
 					// Private anonymous mappings get pmas by allocating.
 					// The allocated range is limited to ar, expanded to
 					// hugepage alignment. This is done even if the allocation
@@ -291,7 +292,7 @@ func (mm *MemoryManager) getPMAsInternalLocked(ctx context.Context, vseg vmaIter
 					allocAR := optAR.Intersect(hugeMaskAR)
 					// Don't back stacks with huge pages due to low utilization
 					// and because they're often fragmented by copy-on-write.
-					mayHuge := mm.mf.HugepagesEnabled() && !vma.growsDown && !vma.isStack
+					mayHuge := source == nil && mm.mf.HugepagesEnabled() && !vma.growsDown && !vma.isStack
 					huge := false
 					if mayHuge {
 						if allocAR.IsHugePageAligned() {
@@ -326,13 +327,22 @@ func (mm *MemoryManager) getPMAsInternalLocked(ctx context.Context, vseg vmaIter
 						Huge:    huge,
 						Dir:     allocDir,
 					}
-					// If the allocation is hugepage-backed and
-					// callerIndirectCommit is true, the caller will commit every
-					// allocated huge page. If the allocation is not
-					// hugepage-backed, the caller won't commit every allocated
-					// page since hugeMaskAR is ar expanded to huge alignment,
-					// unless only one page in optAR falls into the huge page.
-					if callerIndirectCommit && (huge || allocAR.Length() == hostarch.Addr(hostarch.PageSize)) {
+					if source != nil {
+						// Commit one page at a time. A read error must not
+						// cause the rest of the range to be populated.
+						allocAR = optAR.Intersect(ar)
+						allocAR.End = allocAR.Start + hostarch.Addr(hostarch.PageSize)
+						offset := vseg.mappableOffsetAt(allocAR.Start)
+						allocOpts.Mode = pgalloc.AllocateAndWritePopulate
+						allocOpts.ReaderFunc = func(dsts safemem.BlockSeq) (uint64, error) {
+							if err := source.ReadPrivatePage(ctx, offset, dsts); err != nil {
+								return 0, &memmap.BusError{Err: err}
+							}
+							return uint64(hostarch.PageSize), nil
+						}
+					} else if callerIndirectCommit && (huge || allocAR.Length() == hostarch.Addr(hostarch.PageSize)) {
+						// The caller commits every allocated huge page, but
+						// may not commit small pages outside ar.
 						allocOpts.Mode = pgalloc.AllocateCallerIndirectCommit
 					}
 					fr, err := mm.mf.Allocate(uint64(allocAR.Length()), allocOpts)
@@ -345,7 +355,7 @@ func (mm *MemoryManager) getPMAsInternalLocked(ctx context.Context, vseg vmaIter
 						}
 					}
 					mm.addRSSLocked(allocAR)
-					pseg, pgap = mm.pmas.Insert(pgap, allocAR, pma{
+					pseg = mm.pmas.Insert(pgap, allocAR, pma{
 						file:           mm.mf,
 						off:            fr.Start,
 						translatePerms: hostarch.AnyAccess,
@@ -356,8 +366,9 @@ func (mm *MemoryManager) getPMAsInternalLocked(ctx context.Context, vseg vmaIter
 						// copy-on-write.
 						private: true,
 						huge:    huge,
-					}).NextNonEmpty()
+					})
 					pstart = pmaIterator{} // iterators invalidated
+					pseg, pgap = pseg.NextNonEmpty()
 				} else {
 					// Other mappings get pmas by translating.
 					optMR := vseg.mappableRangeOf(optAR)

@@ -204,6 +204,11 @@ func newMount(vfs *VirtualFilesystem, fs *Filesystem, root *Dentry, mntns *Mount
 	if opts.lockReadOnly {
 		mnt.lockedFlags.readOnly = true
 	}
+	if opts.LockSecurityFlags {
+		mnt.lockedFlags.noDev = opts.Flags.NoDev
+		mnt.lockedFlags.noSUID = opts.Flags.NoSUID
+		mnt.lockedFlags.noExec = opts.Flags.NoExec
+	}
 	mnt.sharedEntry.Init(mnt)
 	refs.Register(mnt)
 	return mnt

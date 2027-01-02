@@ -293,6 +293,11 @@ type Loader struct {
 	// +checklocks:mu
 	state loaderState
 
+	// hive holds the optional workspace and memory of the root init task.
+	//
+	// +checklocks:mu
+	hive *hiveState
+
 	// sharedMounts holds VFS mounts that may be shared between containers within
 	// the same pod. It is mapped by mount source.
 	//
@@ -1424,15 +1429,19 @@ func savedHostFSAccess(metadata map[string]string) (filter.HostFSAccess, error) 
 }
 
 // hostFSAccessForSave returns the host filesystem seccomp level to record in
-// checkpoint metadata. It returns an error if the sandbox has not yet installed
-// seccomp filters.
+// checkpoint metadata. It rejects Hive workers and sandboxes that have not
+// yet installed seccomp filters.
 //
 // +checklocksexclude:l.mu
 func (l *Loader) hostFSAccessForSave() (filter.HostFSAccess, error) {
 	l.mu.Lock()
 	state := l.state
 	hostFS := l.hostFS
+	hasHive := l.hive != nil
 	l.mu.Unlock()
+	if hasHive {
+		return filter.HostFSNone, errHiveCheckpoint
+	}
 	switch state {
 	case started, restoringStarted, restored:
 	default:
@@ -2003,14 +2012,18 @@ func (l *Loader) createContainerProcess(info *containerInfo) (*kernel.ThreadGrou
 	// We can share l.sharedMounts with containerMounter since l.mu is locked.
 	// Hence, mntr must only be used within this function (while l.mu is locked).
 	mntr := l.newContainerMounter(info)
-	if err := setupContainerVFS(ctx, info, mntr, &info.procArgs); err != nil {
-		return nil, nil, err
-	}
 	defer func() {
 		for cg := range info.procArgs.InitialCgroups {
 			cg.Dentry.DecRef(ctx)
 		}
 	}()
+	if err := l.setupContainerVFS(ctx, info, mntr, &info.procArgs); err != nil {
+		if mns := info.procArgs.MountNamespace; mns != nil {
+			mns.DecRef(ctx)
+			info.procArgs.MountNamespace = nil
+		}
+		return nil, nil, err
+	}
 
 	// Add the HOME environment variable if it is not already set.
 	info.procArgs.Envv, err = user.MaybeAddExecUserHome(ctx, info.procArgs.MountNamespace,

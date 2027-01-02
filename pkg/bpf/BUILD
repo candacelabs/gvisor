@@ -37,5 +37,7 @@ go_test(
         "//pkg/abi/linux",
         "//pkg/hostarch",
         "//pkg/marshal",
+        "@com_github_onsi_ginkgo_v2//:go_default_library",
+        "@com_github_onsi_gomega//:go_default_library",
     ],
 )

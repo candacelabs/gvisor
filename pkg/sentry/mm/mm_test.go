@@ -21,6 +21,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
 	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/errors"
@@ -71,6 +73,36 @@ func testMemoryManagerWithMmapDirection(ctx context.Context, t *testing.T, mmapD
 func testMemoryManager(ctx context.Context, t *testing.T) *MemoryManager {
 	return testMemoryManagerWithMmapDirection(ctx, t, arch.MmapBottomUp)
 }
+
+func TestRestore(t *testing.T) {
+	gomega.RegisterFailHandler(ginkgo.Fail)
+	ginkgo.RunSpecs(t, "Memory manager restore")
+}
+
+var _ = ginkgo.DescribeTable("Restoring an address space", func(users, delta int, reject bool) {
+	ctx := contexttest.Context(ginkgo.GinkgoTB())
+	defer pgalloc.MemoryFileFromContext(ctx).Destroy()
+	mm := &MemoryManager{p: platform.FromContext(ctx)}
+	mm.users.Store(int32(users))
+	mm.layout.MaxAddr = hostarch.Addr(int(mm.p.MaxUserAddress()) + delta*pageSizeInt)
+	defer func() {
+		if mm.as != nil {
+			mm.as.Release()
+		}
+	}()
+	if reject {
+		gomega.Expect(func() { mm.afterLoad(ctx) }).To(gomega.PanicWith(gomega.ContainSubstring("exceeds platform limit")))
+		gomega.Expect(mm.as).To(gomega.BeNil())
+		return
+	}
+	mm.afterLoad(ctx)
+	gomega.Expect(mm.as != nil).To(gomega.Equal(users != 0))
+},
+	ginkgo.Entry("accepts a limit below the platform limit", 1, -1, false),
+	ginkgo.Entry("accepts the platform limit", 1, 0, false),
+	ginkgo.Entry("rejects a limit above the platform limit", 1, 1, true),
+	ginkgo.Entry("leaves a released address space unmapped even if its limit is too high", 0, 1, false),
+)
 
 // +checklocksexclude:mm.mappingMu
 func (mm *MemoryManager) realUsageAS() uint64 {

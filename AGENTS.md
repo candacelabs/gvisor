@@ -1,5 +1,30 @@
 # gVisor
 
+### CSF Hive Kernel: interactive demo topology
+
+Give users the single `curl` command in [demo/README.md](demo/README.md).
+It opens one Hive prompt in `/src`, the default guest working directory.
+`dis shell` and `runsc hive-shell` are successive internal steps. Reserve
+`demo/run` for noninteractive examples and benchmarks.
+
+The [interactive demo](demo/README.md#interactive-demo-topology) uses one
+Linux Docker host (physical or virtual) and two sibling containers. The
+tested systrap/ptrace configuration starts no new VMs. Keep the host's
+registered `runsc` stock.
+
+-   `dis up` selects stock `runsc` for the devcontainer. Its outer gVisor
+    kernel runs PostgreSQL 17 as PID 1 and the fork's `runsc` process.
+-   `dis shell` uses Docker exec in that same container. The fork starts a
+    nested ptrace kernel for Bash and its children. The two boot IDs identify
+    the kernels. The trusted demo disables inner seccomp and relies on the
+    outer sandbox for isolation.
+-   The fork accesses `csf` and writes `csf_metrics` over a Unix socket.
+    Compose starts Grafana outside `dis` with read-only metrics access.
+    Keep the socket and credentials outside the inner guest. `/hive` is
+    CSF-backed; a clean exit saves `/src` from tmpfs to the same revision.
+    Keep the archive name `work.tar` so older revisions reopen in `/src`.
+    The PostgreSQL volume persists across sessions.
+
 ### What is gVisor?
 
 gVisor is a userspace kernel used for sandboxing untrusted programs. It is

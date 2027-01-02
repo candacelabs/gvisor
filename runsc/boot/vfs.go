@@ -244,7 +244,8 @@ func rdmaproxyRegisterDevices(info *containerInfo, vfsObj *vfs.VirtualFilesystem
 	return nil
 }
 
-func setupContainerVFS(ctx context.Context, info *containerInfo, mntr *containerMounter, procArgs *kernel.CreateProcessArgs) error {
+// +checklocks:l.mu
+func (l *Loader) setupContainerVFS(ctx context.Context, info *containerInfo, mntr *containerMounter, procArgs *kernel.CreateProcessArgs) error {
 	// Create context with root credentials to mount the filesystem (the current
 	// user may not be privileged enough).
 	rootCreds := auth.NewRootCredentials(procArgs.Credentials.UserNamespace)
@@ -253,7 +254,7 @@ func setupContainerVFS(ctx context.Context, info *containerInfo, mntr *container
 	rootProcArgs.Credentials = rootCreds
 	rootProcArgs.Umask = 0022
 	rootProcArgs.MaxSymlinkTraversals = linux.MaxSymlinkTraversals
-	rootCtx := rootProcArgs.NewContext(mntr.l.k)
+	rootCtx := rootProcArgs.NewContext(l.k)
 
 	mns, err := mntr.mountAll(rootCtx, rootCreds, info.spec, info.conf, &rootProcArgs)
 	if err != nil {
@@ -264,7 +265,7 @@ func setupContainerVFS(ctx context.Context, info *containerInfo, mntr *container
 	// If cgroups are mounted, then only check for the cgroup mounts per
 	// container. Otherwise the root cgroups will be enabled.
 	if mntr.cgroupsMounted && info.conf.InSandboxCgroup != config.InSandboxCgroupV2 {
-		cgroupRegistry := mntr.l.k.CgroupRegistry()
+		cgroupRegistry := l.k.CgroupRegistry()
 		for _, ctrl := range kernel.CgroupCtrls {
 			cg, err := cgroupRegistry.FindCgroup(ctx, ctrl, "/"+mntr.containerID)
 			if err != nil {
@@ -280,12 +281,20 @@ func setupContainerVFS(ctx context.Context, info *containerInfo, mntr *container
 	mnsRoot := mns.Root(rootCtx)
 	defer mnsRoot.DecRef(rootCtx)
 
-	if err := createDeviceFiles(rootCtx, rootCreds, info, mntr.l.k.VFS(), mnsRoot); err != nil {
+	if err := createDeviceFiles(rootCtx, rootCreds, info, l.k.VFS(), mnsRoot); err != nil {
 		return fmt.Errorf("failed to create device files: %w", err)
 	}
 	procArgs.StartupTimeline.Reached("device files created")
 
-	if err := mntr.l.k.VFS().MkdirAllAt(
+	if info == &l.root && l.hive != nil {
+		// Resolve the working directory and executable on the final mount.
+		if err := l.hive.mount(rootCtx, l.k.VFS(), mnsRoot, procArgs.Credentials); err != nil {
+			return fmt.Errorf("mounting Hive workspace: %w", err)
+		}
+		procArgs.InitMemory = l.hive.initMemory
+	}
+
+	if err := l.k.VFS().MkdirAllAt(
 		ctx, procArgs.WorkingDirectory, mnsRoot, rootCreds,
 		&vfs.MkdirOptions{Mode: 0755}, true, /* mustBeDir */
 	); err != nil {

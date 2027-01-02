@@ -200,6 +200,8 @@ go_test(
         "//pkg/sentry/state/stateio",
         "//pkg/sentry/usage",
         "//pkg/usermem",
+        "@com_github_onsi_ginkgo_v2//:go_default_library",
+        "@com_github_onsi_gomega//:go_default_library",
         "@org_golang_x_sys//unix:go_default_library",
     ],
 )

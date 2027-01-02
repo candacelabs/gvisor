@@ -122,6 +122,10 @@ func (mm *MemoryManager) MMap(ctx context.Context, opts memmap.MMapOpts) (hostar
 	if opts.GrowsDown && opts.Mappable != nil {
 		return 0, linuxerr.EINVAL
 	}
+	_, privateSource := opts.Mappable.(memmap.PrivatePageMappable)
+	if privateSource && !opts.Private {
+		return 0, linuxerr.EINVAL
+	}
 
 	// Get the new vma.
 	mm.mappingMu.Lock()
@@ -157,8 +161,7 @@ func (mm *MemoryManager) MMap(ctx context.Context, opts memmap.MMapOpts) (hostar
 		}
 		fallthrough
 
-	case opts.MLockMode == memmap.MLockEager:
-		// Get pmas and map as requested.
+	case opts.MLockMode == memmap.MLockEager && !privateSource:
 		mm.populateVMAAndUnlock(ctx, vseg, ar, opts.PlatformEffect)
 
 	case opts.Mappable == nil && length <= hostarch.Addr(hostarch.HugePageSize):

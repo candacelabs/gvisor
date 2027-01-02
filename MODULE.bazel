@@ -827,6 +827,7 @@ use_repo(
     "com_github_hanwen_go_fuse_v2",
     "com_github_ianlancetaylor_demangle",
     "com_github_imdario_mergo",
+    "com_github_jackc_pgx_v5",
     "com_github_josharian_intern",
     "com_github_mailru_easyjson",
     "com_github_mattbaird_jsonpatch",
@@ -842,6 +843,8 @@ use_repo(
     "com_github_moby_sys_userns",
     "com_github_mohae_deepcopy",
     "com_github_munnerz_goautoneg",
+    "com_github_onsi_ginkgo_v2",
+    "com_github_onsi_gomega",
     "com_github_opencontainers_image_spec",
     "com_github_opencontainers_runtime_spec",
     "com_github_prometheus_client_model",
@@ -895,6 +898,7 @@ use_repo(
     "org_golang_x_tools",
     "org_golang_x_xerrors",
     "org_uber_go_atomic",
+    "org_uber_go_mock",
     "org_uber_go_multierr",
 )
 
@@ -1307,6 +1311,23 @@ go_deps.module(
     path = "golang.org/x/xerrors",
     sum = "h1:H2TDz8ibqkAF6YGhCdN3jS9O0/s90v0rJh3X/OLHEUk=",
     version = "v0.0.0-20220907171357-04be3eba64a2",
+)
+
+# Benchmark test dependencies.
+go_deps.module(
+    path = "github.com/onsi/ginkgo/v2",
+    sum = "h1:7rg/4f3rB88pb5obDgNZrNHrQ4e6WpjonchcpuBRnZM=",
+    version = "v2.21.0",
+)
+go_deps.module(
+    path = "github.com/onsi/gomega",
+    sum = "h1:Cwbd75ZBPxFSuZ6T+rN/WCb/gOc6YgFBXLlZLhC7Ds4=",
+    version = "v1.35.1",
+)
+go_deps.module(
+    path = "go.uber.org/mock",
+    sum = "h1:hyF9dfmbgIX5EfOdasqLsWD6xqpNZlXblLB/Dbnwv3Y=",
+    version = "v0.6.0",
 )
 
 # HTTP benchmark client; its source is not imported by gVisor's Go packages.

@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# The notebook reads the result directory from stdout.
+set -euo pipefail
+rounds=${1:-2}
+sizes=${HIVE_PAGES:-256}
+[[ $rounds =~ ^[1-9][0-9]{0,2}$ && $rounds -ge 2 && $rounds -le 255 ]] || { echo 'Use 2–255 rounds.' >&2; exit 1; }
+[[ $sizes == 256 || $sizes == '16 64 128 256' ]] || { echo 'Use 256 or "16 64 128 256" pages.' >&2; exit 1; }
+[[ $(uname -sm) == 'Linux x86_64' && $EUID != 0 ]] || { echo 'Use an unprivileged Linux amd64 account.' >&2; exit 1; }
+for cmd in runsc jq timeout; do command -v "$cmd" >/dev/null; done
+unset GVISOR_SIDECAR_BINARIES_DIR
+boot=../bazel-bin/runsc/boot/boot_test_/boot_test
+if [[ -x boot_test ]]; then boot=boot_test; fi
+if [[ ! -x $boot || ! -x $fork/runsc ]]; then
+    echo "Build the fork first: make build DOCKER_BUILD=false TARGETS='//:release //runsc/boot:boot_test'" >&2
+    exit 1
+fi
+mkdir -p results
+out=$(mktemp -d "results/$(date -u +%Y%m%dT%H%M%SZ).XXXXXX")
+echo 'Compiling work/copy.c once in stock gVisor.' >&2
+./run stock gcc -std=c11 -static -O2 -Wall -Wextra -Werror copy.c -o copy
+runsc --version > "$out/versions.txt"
+sha256sum "$(command -v runsc)" "$fork/runsc" "$boot" work/copy.c work/copy >> "$out/versions.txt"
+echo 'pages,round,first,stock_ns,fork_ns,stock_clock_ns,fork_clock_ns,stock_repeat_ns,fork_repeat_ns' > "$out/plain.csv"
+declare -A ns clock repeat
+trials=0
+for n in $sizes; do
+    echo "Comparing $rounds pairs of stock and fork processes, $n pages." >&2
+    for ((i=1; i<=rounds; ++i)); do
+        order=(stock fork)
+        if ((i % 2 == 0)); then order=(fork stock); fi
+        for arm in "${order[@]}"; do
+            line=$(./run "$arm" ./copy "$n" "$i")
+            [[ $line =~ ^bytes=([0-9]+)\ copy_ns=([0-9]+)\ clock_ns=([0-9]+)\ repeat_ns=([0-9]+)\ before=(..)\ after=(..)$ ]]
+            [[ ${BASH_REMATCH[1]} == $((n*4096)) ]]
+            ns[$arm]=${BASH_REMATCH[2]}
+            clock[$arm]=${BASH_REMATCH[3]}
+            repeat[$arm]=${BASH_REMATCH[4]}
+        done
+        echo "$n,$i,${order[0]},${ns[stock]},${ns[fork]},${clock[stock]},${clock[fork]},${repeat[stock]},${repeat[fork]}" >> "$out/plain.csv"
+        trials=$((trials+1))
+    done
+done
+source ./postgres.sh
+pg postgres --version >> "$out/versions.txt"
+mkdir -p "$dir"/rootfs/{bench/work,socket,sys,proc,dev,run,tmp}
+touch "$dir/rootfs/bench/tmp"
+cp "$boot" "$dir/rootfs/fixture"
+cp work/copy "$dir/rootfs/bench/copy"
+sha256sum --quiet -c <(grep '  work/copy$' "$out/versions.txt")
+sql postgres <<'SQL'
+CREATE DATABASE hivemm;
+CREATE ROLE worker_test LOGIN;
+ALTER ROLE worker_test SET log_min_duration_statement = 0;
+SQL
+sql hivemm < ../pkg/hive/schema.sql
+sql hivemm < ../pkg/hive/worker.sql
+sql hivemm <<'SQL'
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO worker_test;
+SQL
+stats() { sql postgres -c "SELECT xact_commit FROM pg_stat_database WHERE datname='hivemm'"; }
+storage() { sql hivemm -c "SELECT sum(pg_total_relation_size(oid)) FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind='r'"; }
+before=$(storage)
+commits=$(stats)
+sql hivemm -c "SELECT name,setting FROM pg_settings WHERE name IN ('fsync','synchronous_commit','full_page_writes','wal_sync_method','shared_buffers') ORDER BY name" >> "$out/versions.txt"
+jq -n --arg socket "$dir/socket" --arg rounds "$rounds" --arg sizes "$sizes" '
+    {ociVersion:"1.2.0",root:{path:"rootfs",readonly:true},
+     process:{user:{uid:0,gid:0},cwd:"/",
+              args:["/fixture","-test.run=^TestHive$","-test.v","-ginkgo.focus=measures Hive","-ginkgo.no-color","-test.timeout=16m"],
+              env:["PATH=/","HOME=/run","TMPDIR=/run","HIVE_TEST_DSN=host=/socket dbname=hivemm user=worker_test sslmode=disable",
+                   "HIVE_ROUNDS="+$rounds,"HIVE_PAGES="+$sizes]},
+     mounts:[{destination:"/proc",type:"proc"},{destination:"/sys",type:"sysfs"},
+             {destination:"/dev",type:"tmpfs"},{destination:"/run",type:"tmpfs"},
+             {destination:"/sys/fs/cgroup",type:"cgroup"},
+             {destination:"/socket",source:$socket,type:"bind",options:["rbind","ro","nosuid","nodev","noexec"]}]}
+' > "$dir/config.json"
+echo "Running the same executable in $trials fresh Hive kernels with PostgreSQL." >&2
+start=$(date +%s%N)
+if ! timeout 1000 runsc --root="$dir/state" --rootless --platform=systrap --network=none \
+        --gofer-network-namespace=new --ignore-cgroups --gvisor-marker-file --directfs=false \
+        --in-sandbox-cgroup=v2 --signal-unkillable-policy=linux --systrap-disable-syscall-patching \
+        --host-uds=open run --bundle="$dir" measure > "$out/guest.log" 2> "$out/guest.stderr"; then
+    tail -n 30 "$out/guest.stderr" "$out/guest.log" >&2
+    exit 1
+fi
+elapsed=$(( $(date +%s%N) - start ))
+transactions=$(( $(stats) - commits ))
+after=$(storage)
+grep -q 'SUCCESS! -- 1 Passed' "$out/guest.log"
+echo 'pages,round,boot_id,first_ns,copy_ns,publish_ns,durable_ns,before,after,parent,revision,clock_ns,repeat_ns' > "$out/samples.csv"
+# Ginkgo may print an S without a newline for each preceding skipped spec.
+sed -n 's/^S*sample,//p' "$out/guest.log" >> "$out/samples.csv"
+test "$(wc -l < "$out/samples.csv")" = "$((trials+1))"
+awk 'BEGIN {print "trial,operation,execute_us"}
+     /duration: .* ms +execute .*: -- name: / {
+         if ($9=="Fork") trial=++n
+         print trial+0 "," $9 "," int(1000*$3+0.5)
+         if ($9=="CloseWorker") trial=0
+     }' "$dir/pg.log" > "$out/queries.csv"
+echo 'rounds,elapsed_ns,transactions,initial_bytes,final_bytes' > "$out/run.csv"
+echo "$rounds,$elapsed,$transactions,$before,$after" >> "$out/run.csv"
+sql hivemm > "$out/history.csv" <<'SQL'
+COPY (
+    SELECT repository::int AS pages, count(*) AS images, sum(bytes) AS logical_bytes,
+           (SELECT sum(size) FROM csf_hive_objects o WHERE o.repository=i.repository AND type='blob') AS blob_bytes
+    FROM csf_hive_tree_indexes i GROUP BY repository ORDER BY 1
+) TO STDOUT WITH CSV HEADER;
+SQL
+test "$(sql hivemm -c 'SELECT count(*) FROM hive_workers')" = 0
+test "$(sql hivemm -c 'SELECT count(*) FROM hive_working_entries')" = 0
+awk -F, '
+    FILENAME==ARGV[1] {if ($1>0) count[$1,$2]++; next}
+    FILENAME==ARGV[2] {if (FNR>1) {stock[FNR]=$4; fork[FNR]=$5}; next}
+    FNR==1 {print "  KiB   #  Stock µs   Fork µs    Diff µs   Hive µs  Commit ms  To ACK ms  SQL R/W    Byte 0   Revision"; next}
+    {
+        r=count[FNR-1,"ReadMemory"]; w=count[FNR-1,"WriteMemory"]
+        if (r!=$1 || w!=$1 || count[FNR-1,"PublishVersion"]!=1 || ($2>1 && ($10!=last || $8!=prev))) exit 1
+        printf "%5d %3d %9.2f %9.2f %+10.2f %9.2f %10.2f %10.2f  %3d/%-3d   %s → %s  %.10s\n", $1*4,$2,stock[FNR]/1000,fork[FNR]/1000,(fork[FNR]-stock[FNR])/1000,$5/1000,$6/1e6,$7/1e6,r,w,$8,$9,$11
+        last=$11; prev=$9
+    }
+' "$out/queries.csv" "$out/plain.csv" "$out/samples.csv" >&2
+echo "Diff = fork − stock. To ACK = Hive copy through commit reply. Every byte verified, including the final revision." >&2
+echo "$out"

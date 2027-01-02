@@ -1,0 +1,161 @@
+// Copyright 2027 The gVisor Authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package limits
+
+// INSERT Types
+
+// Mutex models the lock calls as no-ops under exclusive map ownership.
+type Mutex struct{}
+
+decreases
+func (m *Mutex) Lock() {}
+
+decreases
+func (m *Mutex) Unlock() {}
+
+// The error model uses 0 for nil and distinct nonzero values for errors.
+const EPERM = 1
+const EBADF = 9
+const EINVAL = 22
+const EMFILE = 24
+
+// A missing entry, including a lookup in a nil map, has no limit.
+ghost
+requires acc(&l.data, _)
+requires l.data != nil ==> acc(l.data, _)
+decreases
+pure func limitAt(l *LimitSet, t LimitType) Limit {
+	return t elem domain(l.data) ? l.data[t] : Limit{Cur: 0xffffffffffffffff, Max: 0xffffffffffffffff}
+}
+
+requires l != nil && acc(&l.data)
+requires l.data != nil ==> acc(l.data)
+ensures acc(&l.data) && l.data === old(l.data)
+ensures l.data != nil ==> acc(l.data) && dict(l.data) == old(dict(l.data))
+ensures clone != l && acc(&clone.data)
+ensures clone.data != nil && !(clone.data === l.data) && acc(clone.data)
+ensures l.data == nil ==> len(clone.data) == 0
+ensures l.data != nil ==> dict(clone.data) == old(dict(l.data))
+decreases
+func (l *LimitSet) GetCopy() (clone *LimitSet) // INSERT GetCopy
+	// Keep the source field and a share of the map permission outside the loop.
+	invariant old(l.data) != nil ==> acc(old(l.data), 1/2)
+	invariant acc(copyData)
+	invariant domain(copyData) == visited
+	invariant forall t LimitType :: { copyData[t] } t elem visited ==> copyData[t] == old(l.data)[t]
+	decreases len(old(l.data)) - len(visited)
+	// INSERT GetCopyLoop
+
+requires acc(&l.data)
+requires l.data != nil ==> acc(l.data)
+ensures acc(&l.data)
+ensures l.data != nil ==> acc(l.data)
+ensures l.data === old(l.data)
+ensures l.data != nil ==> dict(l.data) == old(dict(l.data))
+ensures result == old(limitAt(l, t))
+decreases
+func (l *LimitSet) Get(t LimitType) (result Limit) // INSERT Get
+
+// State the upper bound of Go's uint64 explicitly for Gobra's integer model.
+requires max <= 0xffffffffffffffff
+requires acc(&l.data)
+requires l.data != nil ==> acc(l.data)
+ensures acc(&l.data)
+ensures l.data != nil ==> acc(l.data)
+ensures l.data === old(l.data)
+ensures l.data != nil ==> dict(l.data) == old(dict(l.data))
+ensures result == (old(limitAt(l, t).Cur) <= max ? old(limitAt(l, t).Cur) : max)
+decreases
+func (l *LimitSet) GetCapped(t LimitType, max uint64) (result uint64) // INSERT GetCapped
+
+// Set requires a non-nil receiver and exclusive ownership of an initialized map.
+requires l != nil && acc(&l.data) && l.data != nil && acc(l.data)
+ensures acc(&l.data) && l.data != nil && acc(l.data)
+ensures l.data === old(l.data)
+ensures !old(t elem l.data) ==> errno == 0
+ensures old(t elem l.data) ==> errno ==
+	(!privileged && v.Max > old(l.data[t].Max) ? EPERM : (v.Cur > v.Max ? EINVAL : 0))
+ensures prior == (errno == 0 ? old(Limit(l.data[t])) : Limit{})
+ensures dict(l.data) == (errno == 0 ? old(dict(l.data))[t = v] : old(dict(l.data)))
+decreases
+func (l *LimitSet) Set(t LimitType, v Limit, privileged bool) (prior Limit, errno int) // INSERT Set
+
+// l is the thread group's limit set. True means EINVAL before allocation.
+requires acc(&l.data)
+requires l.data != nil ==> acc(l.data)
+ensures acc(&l.data)
+ensures l.data != nil ==> acc(l.data)
+ensures l.data === old(l.data)
+ensures l.data != nil ==> dict(l.data) == old(dict(l.data))
+ensures rejected == (uint64(nfds) > old(limitAt(l, NumberOfFiles).Cur) || uint64(nfds) > 1048576)
+decreases
+func (l *LimitSet) pollRejects(nfds uint) (rejected bool) {
+	// INSERT PollGuard
+	return false
+}
+
+// Zero means the NewFDAt guards reached the table lock.
+// State Go's int32 upper bound so every nonnegative fd is below Infinity.
+requires fd <= 2147483647
+requires l != nil ==> acc(&l.data)
+requires l != nil && l.data != nil ==> acc(l.data)
+ensures l != nil ==> acc(&l.data) && l.data === old(l.data)
+ensures l != nil && l.data != nil ==> acc(l.data) && dict(l.data) == old(dict(l.data))
+ensures fd < 0 ==> errno == EBADF
+ensures fd >= 0 ==> errno ==
+	(fd < maxFD && (l == nil || uint64(fd) < old(limitAt(l, NumberOfFiles).Cur)) ? 0 : EMFILE)
+decreases
+func newFDAtGuard(fd, maxFD int32, l *LimitSet) (errno int) // INSERT NewFDAtGuards
+	return 0
+}
+
+// This proof harness includes both successful and rejected updates.
+requires l != nil && acc(&l.data) && l.data != nil && acc(l.data)
+requires NumberOfFiles elem l.data
+requires l.data[NumberOfFiles].Cur <= l.data[NumberOfFiles].Max
+requires acc(updates) && len(updates) <= 9223372036854775807
+ensures acc(&l.data) && l.data != nil && acc(l.data) && acc(updates)
+ensures NumberOfFiles elem l.data
+ensures l.data[NumberOfFiles].Cur <= l.data[NumberOfFiles].Max
+ensures l.data[NumberOfFiles].Max <= old(l.data[NumberOfFiles].Max)
+ensures !rejected ==> uint64(nfds) <= old(l.data[NumberOfFiles].Max)
+decreases
+func (l *LimitSet) pollAfterUpdates(updates []Limit, nfds uint) (rejected bool) {
+	invariant acc(&l.data) && l.data != nil && acc(l.data) && acc(updates)
+	invariant NumberOfFiles elem l.data
+	invariant l.data[NumberOfFiles].Cur <= l.data[NumberOfFiles].Max
+	invariant l.data[NumberOfFiles].Max <= old(l.data[NumberOfFiles].Max)
+	invariant 0 <= i && i <= len(updates)
+	decreases len(updates) - i
+	for i := 0; i < len(updates); i++ {
+		l.Set(NumberOfFiles, updates[i], false)
+	}
+	return l.pollRejects(nfds)
+}
+
+// Updates to a copy leave the original limits intact.
+requires parent != nil && acc(&parent.data) && parent.data != nil && acc(parent.data)
+requires NumberOfFiles elem parent.data
+requires parent.data[NumberOfFiles].Cur <= parent.data[NumberOfFiles].Max
+requires acc(updates) && len(updates) <= 9223372036854775807
+ensures acc(&parent.data) && parent.data != nil && acc(parent.data) && acc(updates)
+ensures parent.data === old(parent.data)
+ensures dict(parent.data) == old(dict(parent.data))
+ensures !rejected ==> uint64(nfds) <= old(parent.data[NumberOfFiles].Max)
+decreases
+func (parent *LimitSet) pollInCopy(updates []Limit, nfds uint) (rejected bool) {
+	child := parent.GetCopy()
+	return child.pollAfterUpdates(updates, nfds)
+}

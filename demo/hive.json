@@ -1,0 +1,31 @@
+{
+  "uid": "hive-io",
+  "title": "Candace Labs · CSF Hive Kernel",
+  "description": "Execution in the Hive shell. The csf_metrics reader has no access to workspace contents.",
+  "editable": false,
+  "schemaVersion": 41,
+  "refresh": "5s",
+  "time": {"from": "now-5m", "to": "now"},
+  "panels": [
+    {
+      "id": 1, "type": "table", "title": "Shell commands · PostgreSQL / csf",
+      "description": "One row per prompt. SQL time is server execution time. Reads include file size checks; writes include truncation. Background work can overlap a command.",
+      "gridPos": {"x": 0, "y": 0, "w": 24, "h": 9},
+      "datasource": {"type": "grafana-postgresql-datasource", "uid": "csf-host-metrics"},
+      "targets": [{
+        "refId": "A", "format": "table", "rawQuery": true,
+        "rawSql": "SELECT time AS \"Finished\", left(boot::text,8) AS \"Kernel\", command AS \"#\", status AS \"Exit\", round(elapsed_us / 1000.0,3) AS \"Wall ms\", reads AS \"SQL reads\", writes AS \"SQL writes\", round(sql_ms::numeric,3) AS \"SQL ms\", misses AS \"Blocks read\", hits AS \"Buffer hits\", dirtied AS \"Dirtied\" FROM metrics.shell WHERE $__timeFilter(time) ORDER BY time DESC LIMIT 200"
+      }]
+    },
+    {
+      "id": 2, "type": "table", "title": "Binary execution · gVisor execve",
+      "description": "The kernel reports each executable as it starts. Match the kernel and command number above. Bash builtins do not load a binary.",
+      "gridPos": {"x": 0, "y": 9, "w": 24, "h": 12},
+      "datasource": {"type": "grafana-postgresql-datasource", "uid": "csf-host-metrics"},
+      "targets": [{
+        "refId": "A", "format": "table", "rawQuery": true,
+        "rawSql": "SELECT time AS \"Started\", left(boot::text,8) AS \"Kernel\", command AS \"#\", pid AS \"PID\", executable AS \"Executable\", coalesce(result, 'Awaiting exit') AS \"Process result\", finished AS \"Finished\" FROM metrics.exec WHERE $__timeFilter(time) ORDER BY time DESC LIMIT 300"
+      }]
+    }
+  ]
+}

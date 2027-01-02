@@ -61,6 +61,11 @@ func (mm *MemoryManager) afterLoad(ctx goContext.Context) {
 	mm.mf = pgalloc.MemoryFileFromContext(ctx)
 	mm.haveASIO = mm.p.SupportsAddressSpaceIO()
 	if mm.users.Load() != 0 {
+		// The platform may reserve more address space on restore, e.g. if
+		// the ptrace stub moved. Even an unmap can reach layout.MaxAddr.
+		if max := mm.p.MaxUserAddress(); mm.layout.MaxAddr > max {
+			panic(fmt.Sprintf("saved mmap limit %#x exceeds platform limit %#x", mm.layout.MaxAddr, max))
+		}
 		as, err := mm.p.NewAddressSpace(platform.AddressSpaceOptions{
 			DisableSyscallPatching: mm.syscallPatchingDisabled, // +checklocksforce: Restore is exclusive.
 		})

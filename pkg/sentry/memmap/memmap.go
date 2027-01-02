@@ -106,6 +106,19 @@ type Mappable interface {
 	InvalidateUnsavable(ctx context.Context) error
 }
 
+// PrivatePageMappable supplies the initial contents of private PMAs in place
+// of Translate. It can only be mapped privately. MMap defers page reads
+// even with MLockEager unless the caller requests population explicitly.
+type PrivatePageMappable interface {
+	Mappable
+
+	// ReadPrivatePage fills dst at the given page-aligned offset. dst is one
+	// page long and is valid only during the call. As with Translate, MM
+	// locks are held, so the method must not reenter MM. Different address
+	// spaces may call it concurrently.
+	ReadPrivatePage(ctx context.Context, offset uint64, dst safemem.BlockSeq) error
+}
+
 // Translations are returned by Mappable.Translate.
 type Translation struct {
 	// Source is the translated range in the Mappable.
@@ -285,7 +298,8 @@ const (
 
 	// MLockEager specifies that a mapping is memory-locked, as by mlock() or
 	// similar. Pages in the mapping should be made, and kept, resident in
-	// physical memory as soon as possible.
+	// physical memory as soon as possible. For an exception at mapping
+	// creation, see PrivatePageMappable.
 	//
 	// As of this writing, MLockEager does not cause memory-locking to be
 	// requested from the host; it only affects the sentry's memory management

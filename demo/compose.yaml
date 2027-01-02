@@ -1,0 +1,40 @@
+# PostgreSQL runs inside dis. Grafana only needs its Unix socket.
+services:
+  grafana:
+    image: grafana/grafana@sha256:89a5cff883122647a8e6bedd628d747264cc657c0bdedc04e9e281388bff8dcc # 12.4.18
+    annotations:
+      dev.gvisor.flag.host-uds: "open"
+    ports: ["127.0.0.1::3000"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /grafana/password
+      GF_SECURITY_SECRET_KEY__FILE: /grafana/key
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_PLUGINS_PUBLIC_KEY_RETRIEVAL_DISABLED: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /boards/hive.json
+    volumes:
+      - ${HIVE_PROJECT}/socket:/socket:ro
+      - ${HIVE_STATE}/grafana:/grafana:ro
+      - ${HIVE_STATE}/grafana/source.yaml:/etc/grafana/provisioning/datasources/csf.yaml:ro
+      - ${HIVE_STATE}/grafana/hive.json:/boards/hive.json:ro
+    configs:
+      - source: dashboards
+        target: /etc/grafana/provisioning/dashboards/csf.yaml
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 1s
+      retries: 45
+configs:
+  dashboards:
+    content: |
+      apiVersion: 1
+      providers:
+        - name: CSF
+          type: file
+          disableDeletion: true
+          allowUiUpdates: false
+          options: {path: /boards}

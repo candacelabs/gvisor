@@ -1327,6 +1327,11 @@ type CreateProcessArgs struct {
 	// This defaults to the root if empty.
 	WorkingDirectory string
 
+	// InitMemory, if set, installs additional mappings after the executable
+	// is loaded and before the new task is registered. It runs with
+	// Kernel.extMu held and must not reacquire it.
+	InitMemory func(context.Context, *mm.MemoryManager) error
+
 	// Credentials is the initial credentials.
 	Credentials *auth.Credentials
 
@@ -1596,6 +1601,12 @@ func (k *Kernel) CreateProcess(args CreateProcessArgs) (*ThreadGroup, ThreadID, 
 		return nil, 0, errors.New(se.String())
 	}
 	args.StartupTimeline.Reached("task image loaded")
+	if args.InitMemory != nil {
+		if err := args.InitMemory(ctx, image.MemoryManager); err != nil {
+			image.release(ctx)
+			return nil, 0, err
+		}
+	}
 	args.FDTable.IncRef()
 
 	cgroupns := args.CgroupNamespace

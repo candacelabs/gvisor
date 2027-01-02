@@ -44,7 +44,7 @@ fi
 readonly CACHE_DIR
 
 # Every check, in run order, named as tools/lint.sh accepts it.
-declare -ra ALL_CHECKS=(goimports clang-format cpplint buildifier spelling)
+declare -ra ALL_CHECKS=(goimports checkstyle clang-format cpplint buildifier spelling)
 # Only the formatters can rewrite a file; the rest have no safe autofix.
 declare -ra FIXABLE_CHECKS=(goimports clang-format buildifier)
 # These additional checks run only when named.
@@ -193,6 +193,10 @@ check_goimports() {
     echo 'Run `make lint-fix` to reformat these files.' >&2
     return 1
   fi
+}
+
+check_style() {
+  run_bazel run //tools/checkstyle
 }
 
 # The style lives in //.clang-format; clang-format finds it by walking up
@@ -411,6 +415,7 @@ main() {
   for check in "${checks[@]}"; do
     case "${check}" in
       goimports)    run_check goimports check_goimports "goimports" ;;
+      checkstyle)   run_check checkstyle check_style "Go naming conventions" ;;
       clang-format) run_check clang-format check_clang_format "clang-format" ;;
       cpplint)      run_check cpplint check_cpplint "cpplint" ;;
       clang-tidy)   run_check clang-tidy check_clang_tidy "clang-tidy" ;;

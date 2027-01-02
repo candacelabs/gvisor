@@ -1,205 +1,134 @@
-![gVisor](g3doc/logo.png)
+# CSF Hive Kernel
 
-[![Build status](https://badge.buildkite.com/3b159f20b9830461a71112566c4171c0bdfd2f980a8e4c0ae6.svg?branch=master)](https://buildkite.com/gvisor/pipeline)
-[![Issue reviver](https://github.com/gvisor/gvisor/actions/workflows/issue_reviver.yml/badge.svg)](https://github.com/gvisor/gvisor/actions/workflows/issue_reviver.yml)
-[![CodeQL](https://github.com/gvisor/gvisor/actions/workflows/codeql.yml/badge.svg)](https://github.com/gvisor/gvisor/actions/workflows/codeql.yml)
-[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17098/badge)](https://www.bestpractices.dev/projects/17098)
-[![code search](https://img.shields.io/badge/code-search-blue)](https://cs.opensource.google/gvisor/gvisor)
+CSF Hive Kernel is a [gVisor](https://github.com/gvisor/gvisor) fork from
+Candace Labs. It saves a sandboxed program's selected files and memory pages
+together in one PostgreSQL revision. A fresh sandbox can read that revision
+or start a separate branch from it.
 
-## What is gVisor?
+We want to find out whether an agent can save its state while it waits for a
+model response, release the worker, and continue on a new one. For example,
+two workers could start from the same robot and simulator state, try different
+actions, and compare the outcomes.
 
-**gVisor** provides a strong layer of isolation between running applications and
-the host operating system. It is an application kernel that implements a
-[Linux-like interface][linux]. Unlike Linux, it is written in a memory-safe
-language (Go) and runs in userspace.
+Our long-term goal is to **prove that every action the kernel allows
+preserves the safety properties of a robot model**. For a robot driven by
+a language model, we want to constrain both the decisions its policy makes
+and the actuator commands its controller sends, even as they learn.
+Today we test persistence, isolation and specific kernel checks. The agent
+loop, simulator, robot safety proofs and reinforcement learning are future work.
 
-gVisor includes an [Open Container Initiative (OCI)][oci] runtime called `runsc`
-that makes it easy to work with existing container tooling. The `runsc` runtime
-integrates with Docker and Kubernetes, making it simple to run sandboxed
-containers.
+## Try it
 
-## What **isn't** gVisor?
+Use a non-root account on Linux x86-64 with Docker, Compose v2.26.0 or newer
+and stock `runsc` registered with Docker. Keep the host runtime unchanged.
+See the [setup requirements](demo/README.md#setup) and
+[preview release](https://github.com/candacelabs/gvisor/releases/tag/hive-20270101.3).
 
-*   gVisor is **not a syscall filter** (e.g. `seccomp-bpf`), nor a wrapper over
-    Linux isolation primitives (e.g. `firejail`, AppArmor, etc.).
-*   gVisor is also **not a VM** in the everyday sense of the term (e.g.
-    VirtualBox, QEMU).
-
-**gVisor takes a distinct third approach**, providing many security benefits of
-VMs while maintaining the lower resource footprint, fast startup, and
-flexibility of regular userspace applications.
-
-## Why does gVisor exist?
-
-Containers are not a [**sandbox**][sandbox]. While containers have
-revolutionized how we develop, package, and deploy applications, using them to
-run untrusted or potentially malicious code without additional isolation is not
-a good idea. While using a single, shared kernel allows for efficiency and
-performance gains, it also means that container escape is possible with a single
-vulnerability.
-
-gVisor is an application kernel for containers. It limits the host kernel
-surface accessible to the application while still giving the application access
-to all the features it expects. Unlike most kernels, gVisor does not assume or
-require a fixed set of physical resources; instead, it leverages existing host
-kernel functionality and runs as a normal process. In other words, gVisor
-implements Linux by way of Linux.
-
-gVisor should not be confused with technologies and tools to harden containers
-against external threats, provide additional integrity checks, or limit the
-scope of access for a service. One should always be careful about what data is
-made available to a container.
-
-## Documentation
-
-User documentation and technical architecture, including quick start guides, can
-be found at [gvisor.dev][gvisor-dev].
-
-## Installing from source
-
-gVisor builds on x86_64 and ARM64. Other architectures may become available in
-the future.
-
-For the purposes of these instructions, [bazel][bazel] and other build
-dependencies are wrapped in a build container. It is possible to use
-[bazel][bazel] directly, or type `make help` for standard targets.
-
-### Requirements
-
-Make sure the following dependencies are installed:
-
-*   Linux 5.9+
-*   [Docker version 17.09.0 or greater][docker]
-
-### Building
-
-Build a release tarball containing `runsc`, the `containerd-shim-runsc-v1`
-containerd shim, and a few sidecar binaries that `runsc` expects to find in a
-`gvisor-bin/` directory next to itself, then extract it to `/usr/local/bin`:
+**Use disposable data.** The launcher runs preview `.3`. If the database
+cannot report the saved workspace size, this preview can open an empty
+workspace and save it on exit. The [source in this branch](demo/bashrc)
+stops on that error.
 
 ```sh
-make release-tarball DESTINATION=bin/
-sudo tar -C /usr/local/bin -xf bin/gvisor.tar.bz2
+curl -fsSL https://raw.githubusercontent.com/candacelabs/gvisor/c86e28165d126df4c317cbca2e09ae08d4163b35/demo/try | bash
 ```
 
-To build specific libraries or binaries, you can specify the target:
+At the `hive /src ›` prompt, compile a source file and leave a note:
 
 ```sh
-make build TARGETS="//pkg/tcpip:tcpip"
+cc hello.c && ./a.out
+echo 'saved in my first revision' > note
+exit
 ```
 
-### Building directly with Bazel (without Docker)
+Run the same launch command again and type `cat note`. The first shell saved
+the workspace on clean exit. The second runs in a fresh kernel. Open the
+Grafana link printed at startup to see command timings, exit statuses,
+executable paths and database activity.
 
-Using Bazel directly isn't recommended due to the extra overhead, but in order
-to get started:
+## How the demo works
 
--   Look at the [build dockerfile](images/default/Dockerfile) for the canonical
-    list of needed dependencies.
--   Install and use [bazelisk][bazelisk]. Otherwise, make sure your bazel
-    version matches the one listed in the [.bazelversion](.bazelversion) file.
+```text
+Linux host · one Docker Engine
+├── dis devcontainer · stock gVisor (systrap)
+│   ├── PostgreSQL 17 (PID 1) · revisions and metrics
+│   └── fork's runsc hive-shell
+│       └── CSF Hive Kernel (ptrace) · Bash, GCC and your programs in /src
+└── Grafana · read-only access to the metrics database
+```
 
-After setting up dependencies, using Bazel is similar to the Makefile:
+The two kernels have distinct boot IDs. This configuration starts no new VM.
+The fork talks to PostgreSQL over a Unix socket. The inner guest has no
+database socket or credentials. **Use trusted inputs only:** the demo disables
+the inner seccomp filter and relies on the outer stock sandbox for isolation.
+See the [startup sequence and isolation boundaries](demo/README.md#interactive-demo-topology).
+
+In the current preview, `hello.c` and `copy.c` link to `/hive`, where the
+kernel reads them from PostgreSQL. `/src` uses tmpfs for new files and
+executables. A clean exit saves the workspace as `work.tar` (16 MiB limit)
+in the same revision as the sources. Startup extracts the archive into
+`/src`. A forced stop can lose unpublished changes.
+
+### Proposed workspace storage
+
+We want to make `/src` a virtual directory so a worker can open one file
+without first unpacking the entire workspace.
+
+| Operation | Storage |
+| --- | --- |
+| Idle workspace | PostgreSQL |
+| `cd /src` | Virtual directory |
+| `ls` | Database metadata |
+| Read source | Requested bytes from PostgreSQL |
+| Build | Temporary compiler outputs as needed |
+| Save | PostgreSQL revision |
+
+## What we have tested
+
+- **State transfer.** The [worker tests](test/hive/README.md) select files
+  and 4 KiB memory pages, publish them in one transaction and read them in a
+  fresh kernel. The ordinary heap, CPU registers, threads, open descriptors
+  and outstanding model requests are outside the saved state.
+- **Cost.** In [24 trials per configuration](demo/README.md#benchmark-results),
+  the median time to copy 1 MiB and receive the Hive commit reply was
+  **90.88 ms**. A fresh kernel took **385.68 ms** to read and check the data.
+  Both timings exclude startup and teardown. The [notebook](demo/Copy.ipynb)
+  compares these measurements with stock gVisor and the plain fork.
+- **Kernel checks.** [Gobra proofs](verification/README.md) cover resource
+  limit updates and copies, the `poll` descriptor count check and the
+  descriptor number checks in `FDTable.NewFDAt`. Each run extracts the
+  relevant Go code from this checkout. See the [assumptions and limits](verification/README.md#boundary).
+
+## Building
+
+From the repository root, use the Docker-based Bazel wrapper to build the
+complete runtime and the benchmark fixture:
 
 ```sh
-bazel build -c opt //debian:gvisor-release-tar-bz2
+make build TARGETS='//:release //runsc/boot:boot_test'
 ```
 
-### Testing
+See the [demo setup](demo/README.md#setup) for local Bazel, PostgreSQL and
+compiler requirements. The [C examples](demo/work) are editable. Follow the
+[benchmark instructions](demo/README.md#one-c-function-three-runs) to repeat
+the comparison.
 
-To run standard test suites, you can use:
+## Testing
 
 ```sh
-make unit-tests
-make tests
+./verification/check.sh
+make test TARGETS='//pkg/sentry/mm/hivemem:hivemem_test //pkg/sentry/platform/ptrace:ptrace_test'
 ```
 
-To run specific tests, you can specify the target:
+Use a disposable PostgreSQL 17 database for the [Hive integration tests](test/hive/README.md).
+They deliberately corrupt test data. See the [verification checklist](verification/CHECKLIST.md)
+for the nested kernel and release checks.
 
-```sh
-# Makefile
-make test TARGETS="//runsc:version_test"
-# Bazel
-bazel test //runsc:version_test
-```
+## Upstream gVisor
 
-### Mac OS
+gVisor is a Linux-compatible application kernel written in Go. Its Sentry
+handles system calls from sandboxed applications. This fork extends the Sentry
+and `runsc` for the Hive experiments.
 
-Some packages support running tests directly on macOS. Install Bazelisk with
-Homebrew to select the version pinned by the repository:
-
-```sh
-brew install bazelisk
-
-# You can then run the tests, e.g.:
-bazelisk test --macos_sdk_version=$(xcrun --show-sdk-version) -- //tools/nogo/... //tools/check{aligned,const,escape,linkname,locks,unsafe}/...
-```
-
-### Using `go get`
-
-This project uses [bazel][bazel] to build and manage dependencies. A synthetic
-`go` branch is maintained that is compatible with standard `go` tooling for
-convenience. This is useful for external packages and libraries that depend on
-gVisor subpackages (e.g. userspace networking via Netstack) to import gVisor Go
-code into their Go projects.
-
-Select this branch explicitly with the `go` branch query. `@latest` resolves
-`master`, which requires Bazel and is not compatible with standard Go tooling:
-
-```sh
-go get gvisor.dev/gvisor/pkg/tcpip/transport/tcp@go
-```
-
-**NOTE**: **`runsc` builds from this branch are not supported**. gVisor and
-`runsc` require several binaries (some of which are not even written in Go) in
-order to function. The `go` branch is supported in a best effort capacity, and
-direct development on this branch is not supported. Development should occur on
-the `master` branch, which is then reflected into the `go` branch.
-
-## Community & Governance
-
-See [GOVERNANCE.md](GOVERNANCE.md) for project governance information. gVisor
-follows the CNCF Code of Conduct. See [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
-
-See [ADOPTERS.md](ADOPTERS.md) for a list of known production users and
-adopters.
-
-Join us on the [CNCF Slack][cncf-slack] workspace: use [#gvisor][slack-gvisor]
-for questions and discussion, and [#gvisor-dev][slack-gvisor-dev] for
-development and contribution. Before you can join the channels, you must be a
-member of the CNCF Slack workspace:
-
-1.  Get an invitation from the self-service page at
-    [slack.cncf.io][cncf-slack-invite].
-2.  Accept the invitation that you get in your email.
-3.  Join the [#gvisor][slack-gvisor] and [#gvisor-dev][slack-gvisor-dev]
-    channels.
-
-The [gvisor-users mailing list][gvisor-users-list] and
-[gvisor-dev mailing list][gvisor-dev-list] are also good starting points for
-questions and discussion.
-
-## Security Policy
-
-See [SECURITY.md](SECURITY.md).
-
-## Releases
-
-See [Releases](g3doc/release.md).
-
-## Contributing
-
-See [Contributing.md](CONTRIBUTING.md).
-
-[bazel]: https://bazel.build
-[cncf-slack]: https://cloud-native.slack.com
-[cncf-slack-invite]: https://slack.cncf.io/
-[docker]: https://www.docker.com
-[gvisor-users-list]: https://groups.google.com/forum/#!forum/gvisor-users
-[gvisor-dev]: https://gvisor.dev
-[gvisor-dev-list]: https://groups.google.com/forum/#!forum/gvisor-dev
-[linux]: https://en.wikipedia.org/wiki/Linux_kernel_interfaces
-[oci]: https://www.opencontainers.org
-[sandbox]: https://en.wikipedia.org/wiki/Sandbox_(computer_security)
-[slack-gvisor]: https://cloud-native.slack.com/archives/C0CCKLKSN31
-[slack-gvisor-dev]: https://cloud-native.slack.com/archives/C0CCZ4S4V62
-[bazelisk]: https://github.com/bazelbuild/bazelisk
+[gVisor documentation](https://gvisor.dev/) · [Contributing](CONTRIBUTING.md) ·
+[Security policy](SECURITY.md) · [License](LICENSE)

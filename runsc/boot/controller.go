@@ -385,6 +385,9 @@ func (cm *containerManager) Restore(o *sentryapi.RestoreOpts, reply *sentryapi.R
 	if cm.l.state != created {
 		return fmt.Errorf("cannot restore a container in state=%s", cm.l.state)
 	}
+	if cm.l.hive != nil {
+		return fmt.Errorf("cannot restore a checkpoint into a Hive worker")
+	}
 	defer func() {
 		if retErr != nil {
 			cu.Clean() // Release `cm.l.mu` as onRestoreFailed will acquire it.
@@ -992,7 +995,7 @@ func (cm *containerManager) ContainerRuntimeState(cid *string, state *sentryapi.
 // +checklocksexclude:cm.l.k.fsSaveMu
 func (cm *containerManager) FSSave(args *sentryapi.FSSaveArgs, _ *struct{}) error {
 	log.Debugf("containerManager.FSSave")
-	kopts, err := convertToKernelFSSaveOpts(args)
+	kopts, err := cm.l.convertToKernelFSSaveOpts(args)
 	if err != nil {
 		cm.l.k.SignalAllFSSaveWaiters(err)
 		return err
