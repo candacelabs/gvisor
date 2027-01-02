@@ -180,8 +180,9 @@ exports_files(
     visibility = ["//:__pkg__"],
 )
 
-# Only trusted embedded kernels run their own gofers. Keep gofer code out
-# of the regular OCI Sentry.
+# The regular OCI Sentry includes the filesystem client in
+# //pkg/sentry/fsimpl/gofer. Only trusted embedded kernels also run the
+# host filesystem server from //runsc/gofer/fs in the same process.
 go_library(
     name = "embedded",
     srcs = ["embedded.go"],
