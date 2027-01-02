@@ -5,10 +5,11 @@ Candace Labs. It saves a sandboxed program's selected files and memory pages
 together in one PostgreSQL revision. A fresh sandbox can read that revision
 or start a separate branch from it.
 
-We want to find out whether an agent can save its state while it waits for a
-model response, release the worker, and continue on a new one. For example,
-two workers could start from the same robot and simulator state, try different
-actions, and compare the outcomes.
+**For agentic workflows, we intend to run the agent loop inside the
+PostgreSQL-backed kernel.** We want to find out whether the loop can save
+its state, release the worker while it waits for a model response, and
+resume on a new worker. Two workers could also start from the same robot
+and simulator state, try different actions, and compare the outcomes.
 
 Our long-term goal is to **prove that every action the kernel allows
 preserves the safety properties of a robot model**. For a robot driven by

@@ -1,5 +1,11 @@
 # gVisor
 
+### CSF Hive Kernel: agentic workflows
+
+The agent loop is intended to run inside the PostgreSQL-backed Hive kernel.
+The current experiments test how to save and restore selected state. Running
+the loop itself is still a goal.
+
 ### CSF Hive Kernel: interactive demo topology
 
 Give users the single `curl` command in [demo/README.md](demo/README.md).
