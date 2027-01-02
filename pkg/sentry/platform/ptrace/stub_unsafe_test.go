@@ -32,8 +32,12 @@ func TestStub(t *testing.T) {
 var _ = ginkgo.It("preserves an occupied top page and releases discarded probes", func() {
 	page := uintptr(hostarch.PageSize)
 	const flags = unix.MAP_ANONYMOUS | unix.MAP_PRIVATE
-	base, err := unix.MmapPtr(-1, 0, nil, 8*page, unix.PROT_READ|unix.PROT_WRITE, flags)
+	// Keep a page mapped below the probe range so a larger concurrent
+	// mapping by the Go runtime cannot extend into the released pages.
+	guard, err := unix.MmapPtr(-1, 0, nil, 9*page, unix.PROT_READ|unix.PROT_WRITE, flags)
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	defer unix.MunmapPtr(guard, page)
+	base := unsafe.Add(guard, page)
 	top := unsafe.Add(base, 7*page)
 	defer unix.MunmapPtr(top, page)
 	*(*byte)(top) = 42
