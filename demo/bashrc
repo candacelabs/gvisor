@@ -1,6 +1,8 @@
 # The C sources live on the native CSF mount. GCC needs an executable
 # filesystem with mmap and a writable directory for its output.
-if [[ -s /hive/work.tar ]]; then
+# Stop on lookup errors before the save trap can replace the archive.
+_hive_size=$(stat -c %s /hive/work.tar) || exit 1
+if [[ $_hive_size != 0 ]]; then
     tar -b 128 -xf /hive/work.tar || exit 1
 else
     ln -s /hive/hello.c /hive/copy.c . || exit 1

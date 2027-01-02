@@ -21,8 +21,11 @@ if [[ ! -x $dis ]]; then
     dis=$(command -v dis) || { echo 'Install dis with runtime and volume support (see demo/README.md).' >&2; exit 1; }
 fi
 docker compose version >/dev/null || { echo 'The interactive demo needs Docker with Compose.' >&2; exit 1; }
-host=${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}')}
+host=$(docker context inspect --format '{{.Endpoints.docker.Host}}')
 [[ $host == unix://* ]] || { echo 'Use a local Docker daemon.' >&2; exit 1; }
+# Keep Docker, Compose and the clean dis environment on the same daemon.
+unset DOCKER_CONTEXT
+export DOCKER_HOST=$host
 stock=$(docker info --format '{{with index .Runtimes "runsc"}}{{.Path}}{{end}}')
 if [[ ! -x $stock ]] || ! "$stock" --version | grep -q '^runsc version release-'; then
     echo 'Register stock release runsc with Docker before starting Hive.' >&2

@@ -33,7 +33,12 @@ if [[ ! -x $bin/initdb && -z ${PG_BIN:-} ]]; then
     fi
 fi
 pg() { "${wrap[@]}" "$bin/$1" "${@:2}"; }
-sql() { pg psql -XqAt -v ON_ERROR_STOP=1 -U postgres -h "$dir/socket" -p 5432 -d "$@"; }
+# A libpq service or host address can override the local socket.
+unset PGSERVICE PGHOSTADDR
+sql() {
+    PGPASSWORD=$(<"$dir/admin") pg psql -XqwAt -v ON_ERROR_STOP=1 \
+        -U postgres -h "$dir/socket" -p 5432 -d "$@"
+}
 cleanup() {
     if [[ -f $dir/db/postmaster.pid ]]; then
         pg pg_ctl -w -D "$dir/db" -m fast stop >/dev/null || return 1
@@ -44,7 +49,13 @@ trap cleanup EXIT
 trap 'exit 1' INT TERM
 mkdir "$dir/socket"
 pg postgres --version | grep -q ' 17\.'
-pg initdb -D "$dir/db" --no-locale -E UTF8 -U postgres -A trust >/dev/null
+openssl rand -hex 32 > "$dir/admin"
+pg initdb -D "$dir/db" --no-locale -E UTF8 -U postgres -A scram-sha-256 --pwfile="$dir/admin" >/dev/null
+# Only the socket directory is mounted in the benchmark sandbox.
+cat > "$dir/db/pg_hba.conf" <<'EOF'
+local hivemm worker_test trust
+local all    postgres    scram-sha-256
+EOF
 cat >> "$dir/db/postgresql.conf" <<EOF
 listen_addresses = ''
 port = 5432
